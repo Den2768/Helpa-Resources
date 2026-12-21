@@ -1,4 +1,4 @@
--- HELPA-BUILD 213
+-- HELPA-BUILD 214
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -5078,8 +5078,15 @@ startAnalysis=function(path)
         local freq=tonumber(fv[0])
         if freq<8000 or freq>192000 then error('sample rate') end
         local dur=tonumber(audio.BASS_ChannelBytes2Seconds(h,audio.BASS_ChannelGetLength(h,0)))
-        if not (dur and dur>1 and dur<=900) then error('duration '..tostring(dur)) end
+        -- Fragmented M4A may report an unknown length until decoded.
+        local unknown=not dur or dur<=0 or dur~=dur
+        if unknown then dur=900 end
+        if dur<=1 or dur>900 then error('duration '..tostring(dur)) end
         analysis=newAnalyzer(freq,dur)
+        analysis.unknown=unknown
+        local sec=tonumber(audio.BASS_ChannelBytes2Seconds(h,4*freq))
+        local channels=sec>0 and math.floor(1/sec+0.5) or 1
+        analysis.channels=channels>=1 and channels<=8 and channels or 1
         analysis.h=h
         analysis.started=os.time()
     end)
@@ -5245,9 +5252,22 @@ local function stepAnalysis()
         repeat
             local got=audio.BASS_ChannelGetData(an.h,an.buf,an.CH*4)
             if got<=0 or got>=4294967280 then finished=true break end
-            feed(an,an.buf,math.floor(got/4))
+            local channels=an.channels
+            local frames=math.floor(got/(4*channels))
+            if channels>1 then
+                for j=0,frames-1 do
+                    local sum=0
+                    for k=0,channels-1 do sum=sum+an.buf[j*channels+k] end
+                    an.buf[j]=sum/channels
+                end
+            end
+            feed(an,an.buf,frames)
         until os.clock()-t0>.004
         if finished or an.idx>=an.n then
+            if an.unknown then
+                if an.idx<20 then error('empty stream') end
+                an.dur=an.idx*an.hop/an.freq
+            end
             audio.BASS_StreamFree(an.h)
             an.h=nil
             analysis=nil
@@ -5256,7 +5276,7 @@ local function stepAnalysis()
             an.shown=an.shown or 0
             if os.clock()-an.shown>1.2 then
                 an.shown=os.clock()
-                noticeFor(('Анализ баса  %d%%'):format(math.floor(an.idx/an.n*100)),1500)
+                noticeFor(an.unknown and ('Анализ баса  %d с'):format(math.floor(an.idx*an.hop/an.freq)) or ('Анализ баса  %d%%'):format(math.floor(an.idx/an.n*100)),1500)
             end
         end
     end)

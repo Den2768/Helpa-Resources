@@ -1,4 +1,4 @@
--- HELPA-BUILD 218
+-- HELPA-BUILD 219
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -6746,8 +6746,7 @@ end,function()
         ui.SameLine()
         if ui.Button('Сброс прыжка',V(132,29)) then setPower(30,35) end
         if ui.Button('Танцевать вместе',V(272,29)) then
-            local d=H.modules.DanceSync
-            if d and not d.failed then menu[0]=false;saveSettings();d.open() end
+            M.openDance()
         end
         ui.Separator()
         ui.TextUnformatted(muted and 'Ручная поправка ритма' or (classic and 'Обычные прыжки  |  135 BPM' or 'Автобас  |  Ручная поправка ритма'))
@@ -6983,6 +6982,11 @@ do
         changedAt=getGameTimer()
     end
     M.dance=api
+    -- вне окна /bmenu: внутри него имя H занято под ui.StyleVar
+    function M.openDance()
+        local d=H.modules.DanceSync
+        if d and not d.failed then menu[0]=false;saveSettings();d.open() end
+    end
 end
 M.menu=menu
 M.sync=syncBeat

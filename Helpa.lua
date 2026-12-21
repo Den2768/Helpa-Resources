@@ -1,4 +1,4 @@
--- HELPA-BUILD 211
+-- HELPA-BUILD 212
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -6407,11 +6407,12 @@ H.include('HelpaBinds',function(M)
             tags.nick=fromChat(sampGetPlayerNickname(tonumber(id)))
             tags.suspect=tags.nick:gsub('_',' ')
         end
-        if b.body:find('{me}',1,true) or b.body:find('{myid}',1,true) or b.body:find('{officer}',1,true) then
+        if b.body:find('{me}',1,true) or b.body:find('{myid}',1,true) or b.body:find('{officer}',1,true) or b.body:find('{surname}',1,true) then
             local ok,myid=sampGetPlayerIdByCharHandle(PLAYER_PED)
             if not ok then return nil,'Твой ID пока недоступен' end
             tags.me,tags.myid=fromChat(sampGetPlayerNickname(myid)),tostring(myid)
             tags.officer=tags.me:gsub('_',' ')
+            tags.surname=tags.me:match('([^_]+)$') or tags.me
         end
         local function lookup(fn,...)
             if type(fn)=='function' then
@@ -6440,6 +6441,25 @@ H.include('HelpaBinds',function(M)
             local model=car and car~=0 and lookup(getCarModel,car)
             if not model or model==0 then return nil,'Модель транспорта недоступна' end
             tags.car=label(lookup(getNameOfVehicleModel,model)) or ('ID '..model)
+        end
+        if b.body:find('{speed}',1,true) then
+            if not lookup(isCharInAnyCar,PLAYER_PED) then return nil,'Для {speed} сядь в транспорт' end
+            local car=lookup(storeCarCharIsInNoSave,PLAYER_PED)
+            local speed=car and car~=0 and lookup(getCarSpeed,car)
+            if type(speed)~='number' then return nil,'Скорость недоступна' end
+            tags.speed=tostring(math.floor(math.abs(speed)*3.6+0.5))
+        end
+        if b.body:find('{dir}',1,true) then
+            local heading
+            if lookup(isCharInAnyCar,PLAYER_PED) then
+                local car=lookup(storeCarCharIsInNoSave,PLAYER_PED)
+                if car and car~=0 then heading=lookup(getCarHeading,car) end
+            else
+                heading=lookup(getCharHeading,PLAYER_PED)
+            end
+            if type(heading)~='number' then return nil,'Направление недоступно' end
+            local dirs={'север','северо-запад','запад','юго-запад','юг','юго-восток','восток','северо-восток'}
+            tags.dir=dirs[math.floor((heading+22.5)/45)%8+1]
         end
         local steps,pause={}
         for s in b.body:gmatch('[^\n]+') do
@@ -6725,7 +6745,7 @@ H.include('HelpaBinds',function(M)
             if e.mode>=3 then options[#options+1]='id';options[#options+1]='nick' end
             if e.mode==2 or e.mode>=4 then options[#options+1]='arg' end
             if e.mode==5 then options[#options+1]='number' end
-            for _,tag in ipairs({'officer','zone','coords','car'}) do options[#options+1]=tag end
+            for _,tag in ipairs({'officer','zone','coords','car','surname','speed','dir'}) do options[#options+1]=tag end
             if e.mode>=3 then options[#options+1]='suspect' end
             local width=math.floor((ui.GetContentRegionAvail().x-3*px(8))/4)
             for i,t in ipairs(options) do
@@ -6734,6 +6754,7 @@ H.include('HelpaBinds',function(M)
             end
             text('{me} и {myid} — твой ник и ID. {time} и {date} — время и дата.',muted,true)
             text('Полиция и ФБР · {officer} — твоё имя и фамилия, {zone} — район, {coords} — координаты, {car} — твой транспорт.',muted,true)
+            text('{surname} — твоя фамилия, {speed} — скорость в км/ч (число), {dir} — куда повёрнут персонаж или машина.',muted,true)
             text('{suspect} — имя и фамилия игрока. Выбери режим с ID.',muted,true)
             if e.mode>=3 then text('{id} и {nick} — ID и ник игрока.',muted,true) end
             if e.mode==2 or e.mode>=4 then text('{arg} — введённый текст.'..(e.mode==5 and ' {number} — число.' or ''),muted,true) end

@@ -1,4 +1,4 @@
--- HELPA-BUILD 206
+-- HELPA-BUILD 207
 script_name('Helpa')
 script_version('206')
 script_description('Arizona RP: /helpa')

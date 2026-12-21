@@ -1,4 +1,4 @@
--- HELPA-BUILD 208
+-- HELPA-BUILD 210
 script_name('Helpa')
 script_version('206')
 script_description('Arizona RP: /helpa')
@@ -6332,7 +6332,7 @@ H.include('HelpaBinds',function(M)
             elseif line~='' then
                 if line:find('{wait(',1,true) then return 'Пауза пишется отдельной строкой, например {wait(1500)}' end
                 if b.name~='' and lowerName(line:match('^/([^%s]+)') or '')==b.name then return 'Команда вызывает сама себя' end
-                if (line:find('{id}',1,true) or line:find('{nick}',1,true)) and b.mode<3 then return 'Для {id} и {nick} выбери режим с ID' end
+                if (line:find('{id}',1,true) or line:find('{nick}',1,true) or line:find('{suspect}',1,true)) and b.mode<3 then return 'Для {id}, {nick} и {suspect} выбери режим с ID' end
                 if line:find('{number}',1,true) and b.mode~=5 then return 'Для {number} выбери режим «ID, число и текст»' end
                 if line:find('{arg}',1,true) and (b.mode==1 or b.mode==3) then return 'Для {arg} выбери режим с текстом' end
                 lines=lines+1
@@ -6395,14 +6395,44 @@ H.include('HelpaBinds',function(M)
             return nil,'Используй '..title(b)..usage[b.mode]
         end
         local tags={id=id,arg=arg,number=number,time=os.date('%H:%M'),date=os.date('%d.%m.%Y')}
-        if b.body:find('{nick}',1,true) then
+        if b.body:find('{nick}',1,true) or b.body:find('{suspect}',1,true) then
             if not sampIsPlayerConnected(tonumber(id)) then return nil,'Игрок с этим ID не найден' end
             tags.nick=fromChat(sampGetPlayerNickname(tonumber(id)))
+            tags.suspect=tags.nick:gsub('_',' ')
         end
-        if b.body:find('{me}',1,true) or b.body:find('{myid}',1,true) then
+        if b.body:find('{me}',1,true) or b.body:find('{myid}',1,true) or b.body:find('{officer}',1,true) then
             local ok,myid=sampGetPlayerIdByCharHandle(PLAYER_PED)
             if not ok then return nil,'Твой ID пока недоступен' end
             tags.me,tags.myid=fromChat(sampGetPlayerNickname(myid)),tostring(myid)
+            tags.officer=tags.me:gsub('_',' ')
+        end
+        local function lookup(fn,...)
+            if type(fn)=='function' then
+                local ok,v=pcall(fn,...)
+                if ok then return v end
+            end
+        end
+        local function label(key)
+            if type(key)~='string' or key=='' then return end
+            local v=lookup(getGxtText,key)
+            if type(v)=='string' and v~='' and v~='GXT ERROR' then return fromChat(v) end
+            return key
+        end
+        if b.body:find('{coords}',1,true) or b.body:find('{zone}',1,true) then
+            local ok,x,y,z=pcall(getCharCoordinates,PLAYER_PED)
+            if not ok or not z then return nil,'Координаты пока недоступны' end
+            tags.coords=('%.0f, %.0f, %.0f'):format(x,y,z)
+            if b.body:find('{zone}',1,true) then
+                tags.zone=label(lookup(getNameOfZone,x,y,z))
+                if not tags.zone then return nil,'Район недоступен. Используй {coords}' end
+            end
+        end
+        if b.body:find('{car}',1,true) then
+            if not lookup(isCharInAnyCar,PLAYER_PED) then return nil,'Для {car} сядь в транспорт' end
+            local car=lookup(storeCarCharIsInNoSave,PLAYER_PED)
+            local model=car and car~=0 and lookup(getCarModel,car)
+            if not model or model==0 then return nil,'Модель транспорта недоступна' end
+            tags.car=label(lookup(getNameOfVehicleModel,model)) or ('ID '..model)
         end
         local steps,pause={}
         for s in b.body:gmatch('[^\n]+') do
@@ -6688,12 +6718,16 @@ H.include('HelpaBinds',function(M)
             if e.mode>=3 then options[#options+1]='id';options[#options+1]='nick' end
             if e.mode==2 or e.mode>=4 then options[#options+1]='arg' end
             if e.mode==5 then options[#options+1]='number' end
+            for _,tag in ipairs({'officer','zone','coords','car'}) do options[#options+1]=tag end
+            if e.mode>=3 then options[#options+1]='suspect' end
             local width=math.floor((ui.GetContentRegionAvail().x-3*px(8))/4)
             for i,t in ipairs(options) do
                 if i%4~=1 then ui.SameLine(0,px(8)) end
                 if button('{'..t..'}',width) then append('{'..t..'}') end
             end
             text('{me} и {myid} — твой ник и ID. {time} и {date} — время и дата.',muted,true)
+            text('Полиция и ФБР · {officer} — твоё имя и фамилия, {zone} — район, {coords} — координаты, {car} — твой транспорт.',muted,true)
+            text('{suspect} — имя и фамилия игрока. Выбери режим с ID.',muted,true)
             if e.mode>=3 then text('{id} и {nick} — ID и ник игрока.',muted,true) end
             if e.mode==2 or e.mode>=4 then text('{arg} — введённый текст.'..(e.mode==5 and ' {number} — число.' or ''),muted,true) end
             if button('Вставить отдельную паузу в конце') then
@@ -7097,6 +7131,9 @@ local function section(p)
 end
 local function sidebar()
     if button('Все команды',-1,page==0) then selectPage(0) end
+    local upd=H.updateLabel()
+    if button(upd..'###helpa_check_nav',-1,upd:find('^Обновить до')~=nil) then H.checkUpdates() end
+    if ui.IsItemHovered() then ui.SetTooltip('Проверить и установить обновление Helpa') end
     for i,p in ipairs(pages) do
         if p.group then ui.Spacing();text(p.group,muted) end
         local m=H.modules[p.id]
@@ -7175,7 +7212,8 @@ local function renderPanel()
         text('HELPA',accent)
         ui.SameLine(px(80))
         ui.AlignTextToFramePadding()
-        text('/helpa   v206',muted)
+        layout.ver=layout.ver or H.updateVersion() or Portable.version
+        text('/helpa   v'..layout.ver,muted)
         ui.SameLine(px(297))
         if button('-##zoom_out',px(34)) then setZoom(percent-10) end
         ui.SameLine(0,px(5))

@@ -1,4 +1,4 @@
--- HELPA-BUILD 207
+-- HELPA-BUILD 208
 script_name('Helpa')
 script_version('206')
 script_description('Arizona RP: /helpa')
@@ -7176,9 +7176,6 @@ local function renderPanel()
         ui.SameLine(px(80))
         ui.AlignTextToFramePadding()
         text('/helpa   v206',muted)
-        ui.SameLine(px(222))
-        ui.AlignTextToFramePadding()
-        text('Масштаб',muted)
         ui.SameLine(px(297))
         if button('-##zoom_out',px(34)) then setZoom(percent-10) end
         ui.SameLine(0,px(5))

@@ -1,4 +1,4 @@
--- HELPA-BUILD 215
+-- HELPA-BUILD 216
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -4068,9 +4068,19 @@ Tz34PTU+Pz5aPoA+Kj8yPwAgEwCAAAAAJjCyMMww0TDVMiczWDOSM+czVjRsNAc1yjXSNeQ1BzYaNiU2
             os.remove(tmp);M.msg='Установка не удалась. Проверь доступ и наличие ModernCore.asi';return
         end
         M.set(true)
+        if M.kind=='local' and ini then
+            k.WritePrivateProfileStringA('ModernCore','HudToggleKey','NONE',ini)
+        end
+    end
+    function M.main()
+        M.refresh()
     end
     function M.settings()
-        if running() then sampProcessChatInput('/mc menu') end
+        if not running() then return false end
+        local send=sampProcessChatInput or sampSendChat
+        if not send then return false end
+        send('/mc menu')
+        return true
     end
 end)
 -- END HELPA MODERNCORE
@@ -6936,7 +6946,7 @@ local pages={
  {id='Nebo',title='Звёздное небо',
   about='Звёздное небо поверх фона пресета. Можно добавить свою картинку и выбрать её из списка. Для возврата к обычному небу выключи эффект.',
   help={{'/nebo','Переключить небо'},{'/nebo on   /nebo off','Включить купол или выключить эффект'},{'/nebo classic','Использовать старый режим RealSkybox'},{'/nebo status','Проверить отрисовку'}}},
- {id='ModernCore',title='ModernCore',help={{'/helpa mc','Установка и переключение ModernCore'},{'/mc menu','Настройки активного плагина'}}},
+ {id='ModernCore',title='ModernCore',help={{'/helpa mc','Установка и переключение ModernCore'},{'/f12','Открыть настройки ModernCore'}}},
  {id='DealerBounce',title='Прыжки под музыку',
   about='Выбери ровные прыжки без звука или включи музыку. Высота, сжатие и выбор персонажей или машин доступны в обоих режимах.',
   help={{'/bounce','Переключить эффект'},{'/bounce on   /bounce off','Включить или выключить'},{'/bmenu   или   /bounce menu','Открыть настройки'},{'/bounce silent','Без музыки, темп 60–210 BPM в /bmenu'},{'/bounce sound','Запустить с музыкой'},{'/bounce device','Следующее устройство звука'},{'/bounce cars','Только машины'},{'/bounce peds','Только персонажи'},{'/bounce all','Все вместе'},{'/bvol 35   или   /bounce vol 35','Громкость от 0 до 100'},{'/bounce power 30','Сила прыжка от 5 до 60'},{'/bounce status','Проверить состояние'},{'End','Выключить эффект'},{'Клавиша  \\  или  /bounce sync','Начать прыжок в момент нажатия. Нажми в такт удару музыки.'},{'/bounce sync reset','Вернуть исходный ритм трека'},{'/bmusic ссылка или путь','Своя музыка (файл или ссылка), трек сохраняется в список'},{'/bmusic 2  |  /bmusic del 2','Включить трек №2 из списка  |  удалить его'},{'/bmusic default','Вернуть стандартную музыку'},{'/bounce classic   /bounce bass','Ровные прыжки 135 BPM или прыжки под бас'},{'/bounce shake 0-100','Интенсивность тряски от баса. 0 отключает тряску'},{'/bounce delay -600..600','Сдвиг ритма в миллисекундах'}}}
@@ -8016,7 +8026,7 @@ local function section(p)
                 local on=not m.nextOn
                 later(m,function() m.set(on) end)
             end
-            if active and button('Открыть настройки ModernCore',-1) then later(m,m.settings,true) end
+            if active and button('Открыть настройки  /f12',-1) then later(m,m.settings,true) end
             text('Включение и отключение применяются при следующем запуске GTA. Ctrl+R перезагружает только Lua.',muted,true)
         end
         if m.msg then text(m.msg,bright,true) end
@@ -8963,6 +8973,15 @@ function main()
     for _,m in ipairs(H.ordered) do launch(m) end
     registerExtra(root,'helpa',openMenu)
     registerExtra(root,'helpaupdate',H.checkUpdates)
+    registerExtra(root,'f12',function()
+        local mc=H.modules.ModernCore
+        H.open[0]=false
+        H.closePanels()
+        lua_thread.create(function()
+            wait(0)
+            if not mc or mc.failed or not mc.settings() then openMenu('mc') end
+        end)
+    end)
     if H.updateDevMode() then
         registerExtra(root,'hbuild',H.updateBuild)
         print('[Helpa] Author mode: /hbuild')

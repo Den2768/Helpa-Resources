@@ -1,4 +1,4 @@
--- HELPA-BUILD 217
+-- HELPA-BUILD 218
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -6745,6 +6745,10 @@ end,function()
         end
         ui.SameLine()
         if ui.Button('Сброс прыжка',V(132,29)) then setPower(30,35) end
+        if ui.Button('Танцевать вместе',V(272,29)) then
+            local d=H.modules.DanceSync
+            if d and not d.failed then menu[0]=false;saveSettings();d.open() end
+        end
         ui.Separator()
         ui.TextUnformatted(muted and 'Ручная поправка ритма' or (classic and 'Обычные прыжки  |  135 BPM' or 'Автобас  |  Ручная поправка ритма'))
         if ui.Button('В такт',V(132,29)) then syncBeat(false) end
@@ -6932,10 +6936,411 @@ function M.main()
         end
     end
 end
+-- API для совместного танца (модуль DanceSync)
+do
+    local seekReady
+    local function source()
+        if savedSource and (track.custom or dl or not sourceApplied) then return savedSource end
+        return 'default'
+    end
+    local api={}
+    function api.get()
+        local g={enabled=M.enabled(),source=source(),up=up[0],down=down[0],group=jumpGroup,classic=classic,silent=silent}
+        if stream and audio and not dl and not analysis and state and not state.mute then
+            g.pos=tonumber(audio.BASS_ChannelBytes2Seconds(stream,audio.BASS_ChannelGetPosition(stream,0)))
+            g.len=tonumber(audio.BASS_ChannelBytes2Seconds(stream,audio.BASS_ChannelGetLength(stream,0)))
+        end
+        return g
+    end
+    function api.enable()
+        if silent or (state and state.mute) then playMode(false) else pending='on' end
+    end
+    function api.play(src)
+        api.enable()
+        if src=='default' then useDefault(true) else useSource(src,true) end
+        if not state then pending='on' end
+    end
+    function api.apply(a,b,g,c)
+        up[0],down[0]=limit(a),limit(b)
+        if groups[g] then jumpGroup=g end
+        if classic~=c then setClassic(c) end
+    end
+    function api.seek(sec)
+        if not stream or not audio then return end
+        if not seekReady then
+            pcall(ffi.cdef,'uint64_t __stdcall BASS_ChannelSeconds2Bytes(unsigned,double);')
+            pcall(ffi.cdef,'int __stdcall BASS_ChannelSetPosition(unsigned,uint64_t,unsigned);')
+            seekReady=true
+        end
+        audio.BASS_ChannelSetPosition(stream,audio.BASS_ChannelSeconds2Bytes(stream,sec),0)
+    end
+    function api.restore(b)
+        local stillOn=M.enabled()
+        api.apply(b.up,b.down,b.group,b.classic)
+        if b.source=='default' then useDefault(true) else useSource(b.source,true) end
+        if b.silent then playMode(true) end
+        if not b.enabled or not stillOn then pending='off' end
+        changedAt=getGameTimer()
+    end
+    M.dance=api
+end
 M.menu=menu
 M.sync=syncBeat
 M.enabled=function() return pending=='on' or (state~=nil and pending~='off') end
 M.toggle=function() settings(M.enabled() and 'off' or 'on') end
+end)
+
+-- DanceSync: совместный танец. Оба игрока с Helpa 218+, связь через публичный MQTT-сервер.
+H.include('DanceSync',function(M,sampRegisterChatCommand)
+local ui=require 'mimgui'
+local ffi=require 'ffi'
+local HOST,PORT='broker.emqx.io',1883
+local ROOT='helpa-dance/v1/'
+local offFile=getWorkingDirectory()..'\\config\\HelpaDanceOff.txt'
+local menu,popup=ui.new.bool(false),ui.new.bool(false)
+local filter=ui.new.char[32]()
+local accept=true
+local hasSocket,socket=pcall(require,'socket.core')
+local sock,state,rx,tx,myNick,server,pingAt,lastRead=nil,'off','','','','',0,0
+local retryAt=0
+local invite          -- входящее приглашение
+local party           -- {role='host'|'guest',sid,host,guests,backup}
+local invited={}      -- ник -> время отправки
+local players,playersAt={},0
+
+local function clock() return socket.gettime() end
+local function say(text)
+    sampAddChatMessage('[Танец] '..require('encoding').UTF8:decode(text,'CP1251'),0x76E1CF)
+end
+local function api()
+    local d=H.modules.DealerBounce
+    return d and not d.failed and d.dance
+end
+
+-- ---------- минимальный MQTT 3.1.1, QoS 0, без блокировки игры ----------
+local function str(s) return string.char(math.floor(#s/256),#s%256)..s end
+local function packet(head,body)
+    local n,len=#body,''
+    repeat
+        local b=n%128
+        n=math.floor(n/128)
+        len=len..string.char(n>0 and b+128 or b)
+    until n==0
+    return string.char(head)..len..body
+end
+local function drop()
+    if sock then pcall(sock.close,sock) end
+    sock,state,rx,tx=nil,'off','',''
+    retryAt=clock()+10
+end
+local function topic(nick) return ROOT..server..'/'..nick end
+local function send(nick,...)
+    if state~='ready' then return end
+    tx=tx..packet(0x30,str(topic(nick))..table.concat({...},'|'))
+end
+local function connect()
+    local ok,id=sampGetPlayerIdByCharHandle(PLAYER_PED)
+    if not ok then return end
+    local ip,port=sampGetCurrentServerAddress()
+    myNick=sampGetPlayerNickname(id)
+    server=(tostring(ip)..'_'..tostring(port)):gsub('[^%w%._%-]','')
+    sock=socket.tcp()
+    sock:settimeout(0)
+    sock:connect(HOST,PORT)
+    state,retryAt='connecting',clock()+10
+end
+local onMessage
+local function pump()
+    if state=='connecting' then
+        local _,w=socket.select(nil,{sock},0)
+        if w and w[1] then
+            local cid=('hd%d%d'):format(os.time(),math.random(1000,9999))
+            tx=packet(0x10,str('MQTT')..string.char(4,2,0,60)..str(cid))
+            state,lastRead,pingAt='hello',clock(),clock()+25
+        elseif clock()>retryAt then drop() end
+        if state=='connecting' or state=='off' then return end
+    end
+    if #tx>0 then
+        local sent,err,part=sock:send(tx)
+        sent=sent or part or 0
+        tx=tx:sub(sent+1)
+        if err and err~='timeout' then drop();return end
+    end
+    local data,err,part=sock:receive(4096)
+    data=data or part
+    if data and #data>0 then rx,lastRead=rx..data,clock()
+    elseif err=='closed' then drop();return end
+    while #rx>=2 do
+        local n,mul,i,done=0,1,2,false
+        while i<=#rx and i<=5 do
+            local b=rx:byte(i)
+            n=n+(b%128)*mul
+            mul,i=mul*128,i+1
+            if b<128 then done=true;break end
+        end
+        if n>8192 then drop();return end
+        if not done or #rx<i-1+n then break end
+        local kind,body=math.floor(rx:byte(1)/16),rx:sub(i,i-1+n)
+        rx=rx:sub(i+n)
+        if kind==2 then
+            if body:byte(2)~=0 then drop();return end
+            tx=tx..packet(0x82,string.char(0,1)..str(topic(myNick))..string.char(0))
+            state='ready'
+        elseif kind==3 and #body>=2 then
+            local tl=body:byte(1)*256+body:byte(2)
+            local ok,e=pcall(onMessage,body:sub(3+tl))
+            if not ok then print('[DanceSync] '..tostring(e)) end
+        end
+    end
+    if clock()>pingAt then pingAt=clock()+25;tx=tx..string.char(0xC0,0) end
+    if clock()-lastRead>60 then drop() end
+end
+
+-- ---------- компания ----------
+local function online(nick)
+    for id=0,1003 do
+        if sampIsPlayerConnected(id) and sampGetPlayerNickname(id)==nick then return true end
+    end
+    return false
+end
+local function validSource(s)
+    if s=='default' then return true end
+    local id=s:match('^https://www%.youtube%.com/watch%?v=([%w_%-]+)$')
+    return id~=nil and #id==11
+end
+local function leave(tell)
+    local p=party
+    if not p then return end
+    party=nil
+    if p.role=='host' then
+        if tell then for nick in pairs(p.guests) do send(nick,'bye',myNick,p.sid) end end
+    else
+        if tell then send(p.host,'bye',myNick,p.sid) end
+        local d=api()
+        if d and p.backup then d.restore(p.backup) end
+    end
+end
+local function sendInvite(nick)
+    local d=api()
+    if not d then say('Модуль прыжков не работает');return end
+    if state~='ready' then say('Нет связи с сервером танцев, подожди несколько секунд');return end
+    if party and party.role=='guest' then say('Сначала выйди из чужого танца');return end
+    if not validSource(d.get().source) then say('Вместе можно слушать только стандартный трек или YouTube');return end
+    if not party then party={role='host',sid=tostring(math.random(100000,999999)),guests={},started=clock()} end
+    d.enable()
+    invited[nick]=clock()
+    send(nick,'inv',myNick,party.sid)
+    say('Приглашение отправлено '..nick..'. Ждём 30 секунд')
+end
+local function answer(yes)
+    local v=invite
+    if not v then return end
+    invite,popup[0]=nil,false
+    local d=api()
+    if not yes or not d then send(v.from,'dec',myNick,v.sid);return end
+    leave(true)
+    party={role='guest',sid=v.sid,host=v.from,backup=d.get(),ping=0,seen=clock(),started=clock()}
+    d.enable()
+    send(v.from,'acc',myNick,v.sid)
+    say('Ты танцуешь с '..v.from..'. Выход: /hdance stop')
+end
+
+onMessage=function(msg)
+    local f={}
+    for part in (msg..'|'):gmatch('([^|]*)|') do f[#f+1]=part end
+    local kind,from,sid=f[1],f[2],f[3]
+    if not sid or #from>24 or not from:match('^[%w_%.%[%]%(%)%$@=]+$') then return end
+    local p=party
+    if kind=='inv' then
+        if not accept or invite or not online(from) then return end
+        invite,popup[0]={from=from,sid=sid,till=clock()+30},true
+        say(from..' зовёт танцевать. Нажми Да в окне или введи /hyes, отказ /hno')
+    elseif not p or p.sid~=sid then
+        return
+    elseif p.role=='host' then
+        if kind=='acc' and invited[from] and clock()-invited[from]<45 then
+            invited[from]=nil
+            p.guests[from]=clock()
+            say(from..' присоединился к танцу')
+        elseif kind=='dec' and invited[from] then
+            invited[from]=nil
+            say(from..' отказался')
+        elseif kind=='bye' and p.guests[from] then
+            p.guests[from]=nil
+            say(from..' вышел из танца')
+        elseif kind=='png' and p.guests[from] then
+            p.guests[from]=clock()
+            local d=api()
+            local g=d and d.get()
+            if g and validSource(g.source) then
+                send(from,'pos',myNick,sid,f[4] or '',g.source,g.pos and ('%.3f'):format(g.pos) or '-',
+                    g.up,g.down,g.group,g.classic and 1 or 0)
+            end
+        end
+    elseif from==p.host then
+        if kind=='bye' then
+            say(from..' закончил танец')
+            leave(false)
+        elseif kind=='pos' then
+            local t0,src,pos=tonumber(f[4]),f[5],tonumber(f[6])
+            local a,b,g=tonumber(f[7]),tonumber(f[8]),tonumber(f[9])
+            local d=api()
+            if not (d and t0 and src and validSource(src) and a and b and g) then return end
+            p.seen=clock()
+            if src~=p.source then p.source=src;d.play(src) end
+            d.apply(a,b,g,f[10]=='1')
+            local rtt=clock()-t0
+            local me=d.get()
+            if not pos or not me.pos or me.source~=src or rtt<0 or rtt>1.5 then return end
+            p.best=math.min(rtt,(p.best or rtt)*1.05)
+            if rtt>p.best*1.8+.05 then return end
+            local target=pos+rtt/2
+            local diff=target-me.pos
+            if me.len and me.len>1 then
+                target=target%me.len
+                diff=(diff+me.len/2)%me.len-me.len/2
+            end
+            p.drift=diff
+            if math.abs(diff)>.06 then d.seek(target) end
+        end
+    end
+end
+
+local function tick()
+    local now=clock()
+    if invite and now>invite.till then invite,popup[0]=nil,false end
+    for nick,t in pairs(invited) do
+        if now-t>30 then invited[nick]=nil;say(nick..' не ответил. Возможно, у него нет Helpa 218 или выше') end
+    end
+    local p,d=party,api()
+    if not p or not d then return end
+    if now-p.started>3 and not d.get().enabled then leave(true);say('Танец окончен');return end
+    if p.role=='guest' then
+        if now-p.seen>45 then say('Связь с '..p.host..' потеряна');leave(true)
+        elseif now>=p.ping then
+            p.ping=now+(now-p.started<15 and .7 or 2.5)
+            send(p.host,'png',myNick,p.sid,('%.4f'):format(now))
+        end
+    else
+        for nick,t in pairs(p.guests) do
+            if now-t>45 then p.guests[nick]=nil;say(nick..' отключился') end
+        end
+        if not next(p.guests) and not next(invited) then party=nil end
+    end
+end
+
+-- ---------- окна ----------
+local function refreshPlayers()
+    if clock()<playersAt then return end
+    playersAt=clock()+1
+    players={}
+    local mx,my,mz=getCharCoordinates(PLAYER_PED)
+    for id=0,1003 do
+        if sampIsPlayerConnected(id) then
+            local nick,dist=sampGetPlayerNickname(id),nil
+            local ok,ped=sampGetCharHandleBySampPlayerId(id)
+            if ok and doesCharExist(ped) then
+                local x,y,z=getCharCoordinates(ped)
+                dist=getDistanceBetweenCoords3d(mx,my,mz,x,y,z)
+            end
+            if nick~=myNick then players[#players+1]={id=id,nick=nick,dist=dist} end
+        end
+    end
+    table.sort(players,function(a,b)
+        if a.dist and b.dist then return a.dist<b.dist end
+        if a.dist or b.dist then return a.dist~=nil end
+        return a.nick:lower()<b.nick:lower()
+    end)
+end
+local function setAccept(on)
+    accept=on
+    if on then os.remove(offFile)
+    else local f=io.open(offFile,'w');if f then f:close() end end
+end
+ui.OnFrame(function() return menu[0] and not isPauseMenuActive() end,function()
+    local V=ui.ImVec2
+    local screen=ui.GetIO().DisplaySize
+    ui.SetNextWindowPos(V(screen.x*.4,screen.y*.5),ui.Cond.FirstUseEver,V(.5,.5))
+    ui.Begin('Танец вместе##helpadance',menu,ui.WindowFlags.AlwaysAutoResize)
+    ui.TextUnformatted(state=='ready' and 'Связь есть' or 'Подключаюсь...')
+    if ui.Button(accept and 'Приглашения: принимаю' or 'Приглашения: выключены',V(320,28)) then setAccept(not accept) end
+    if party then
+        if party.role=='host' then
+            ui.TextUnformatted('Ты ведущий. С тобой:')
+            for nick in pairs(party.guests) do ui.TextUnformatted('  '..nick) end
+        else
+            ui.TextUnformatted('Ведущий: '..party.host)
+            if party.drift then ui.TextUnformatted(('Расхождение: %d мс'):format(math.abs(party.drift)*1000)) end
+        end
+        if ui.Button('Закончить танец',V(320,28)) then leave(true) end
+    end
+    ui.Separator()
+    ui.TextUnformatted('Поиск по нику (сначала ближайшие)')
+    ui.PushItemWidth(320)
+    ui.InputText('##dancefilter',filter,ffi.sizeof(filter))
+    ui.PopItemWidth()
+    local need=ffi.string(filter):lower()
+    ui.BeginChild('##dancelist',V(320,220),true)
+    for _,p in ipairs(players) do
+        if need=='' or p.nick:lower():find(need,1,true) then
+            local label=p.nick..' ['..p.id..']'..(p.dist and ('  %d м'):format(p.dist) or '')
+            if ui.Button(label..'##dance'..p.id,V(290,24)) then sendInvite(p.nick) end
+        end
+    end
+    ui.EndChild()
+    ui.End()
+end)
+ui.OnFrame(function() return popup[0] and invite~=nil and not isPauseMenuActive() end,function()
+    local V=ui.ImVec2
+    local screen=ui.GetIO().DisplaySize
+    ui.SetNextWindowPos(V(screen.x*.5,screen.y*.3),ui.Cond.Always,V(.5,.5))
+    ui.Begin('Приглашение##helpadance_inv',nil,ui.WindowFlags.AlwaysAutoResize+ui.WindowFlags.NoCollapse)
+    local v=invite
+    if v then
+        ui.TextUnformatted(v.from..' зовёт тебя танцевать. Присоединиться?')
+        if ui.Button('Да',V(150,32)) then answer(true) end
+        ui.SameLine()
+        if ui.Button('Нет',V(150,32)) then answer(false) end
+    end
+    ui.End()
+end)
+
+local function command(arg)
+    if (arg or ''):match('^%s*stop%s*$') then leave(true);say('Танец окончен');return end
+    menu[0]=not menu[0]
+end
+function M.main()
+    repeat wait(200) until isSampAvailable()
+    sampRegisterChatCommand('hdance',command)
+    sampRegisterChatCommand('hyes',function() answer(true) end)
+    sampRegisterChatCommand('hno',function() answer(false) end)
+    if not hasSocket then say('Не найдена библиотека LuaSocket, совместный танец недоступен');return end
+    local f=io.open(offFile,'r')
+    if f then accept=false;f:close() end
+    math.randomseed(os.time())
+    while true do
+        wait((party or menu[0] or invite) and 0 or 100)
+        if sampIsLocalPlayerSpawned() then
+            if state=='off' then
+                if clock()>=retryAt then connect() end
+            else pump() end
+            tick()
+            if menu[0] then refreshPlayers() end
+        end
+    end
+end
+function M.onExitScript()
+    if party and state=='ready' then
+        if party.role=='host' then
+            for nick in pairs(party.guests) do send(nick,'bye',myNick,party.sid) end
+        else send(party.host,'bye',myNick,party.sid) end
+        party=nil
+        pcall(sock.send,sock,tx)
+    end
+    drop()
+end
+M.menu=menu
+M.open=function() menu[0]=true end
 end)
 
 -- One source for the module pages and the full command reference.
@@ -6974,7 +7379,7 @@ local pages={
  {id='ModernCore',title='ModernCore',help={{'/helpa mc','Установка и переключение ModernCore'},{'/f12','Открыть настройки ModernCore'}}},
  {id='DealerBounce',title='Прыжки под музыку',
   about='Выбери ровные прыжки без звука или включи музыку. Высота, сжатие и выбор персонажей или машин доступны в обоих режимах.',
-  help={{'/bounce','Переключить эффект'},{'/bounce on   /bounce off','Включить или выключить'},{'/bmenu   или   /bounce menu','Открыть настройки'},{'/bounce silent','Без музыки, темп 60–210 BPM в /bmenu'},{'/bounce sound','Запустить с музыкой'},{'/bounce device','Следующее устройство звука'},{'/bounce cars','Только машины'},{'/bounce peds','Только персонажи'},{'/bounce all','Все вместе'},{'/bvol 35   или   /bounce vol 35','Громкость от 0 до 100'},{'/bounce power 30','Сила прыжка от 5 до 60'},{'/bounce status','Проверить состояние'},{'End','Выключить эффект'},{'Клавиша  \\  или  /bounce sync','Начать прыжок в момент нажатия. Нажми в такт удару музыки.'},{'/bounce sync reset','Вернуть исходный ритм трека'},{'/bmusic ссылка или путь','Своя музыка (файл или ссылка), трек сохраняется в список'},{'/bmusic 2  |  /bmusic del 2','Включить трек №2 из списка  |  удалить его'},{'/bmusic default','Вернуть стандартную музыку'},{'/bounce classic   /bounce bass','Ровные прыжки 135 BPM или прыжки под бас'},{'/bounce shake 0-100','Интенсивность тряски от баса. 0 отключает тряску'},{'/bounce delay -600..600','Сдвиг ритма в миллисекундах'}}}
+  help={{'/hdance','Позвать игрока танцевать вместе'},{'/hdance stop','Выйти из общего танца'},{'/bounce','Переключить эффект'},{'/bounce on   /bounce off','Включить или выключить'},{'/bmenu   или   /bounce menu','Открыть настройки'},{'/bounce silent','Без музыки, темп 60–210 BPM в /bmenu'},{'/bounce sound','Запустить с музыкой'},{'/bounce device','Следующее устройство звука'},{'/bounce cars','Только машины'},{'/bounce peds','Только персонажи'},{'/bounce all','Все вместе'},{'/bvol 35   или   /bounce vol 35','Громкость от 0 до 100'},{'/bounce power 30','Сила прыжка от 5 до 60'},{'/bounce status','Проверить состояние'},{'End','Выключить эффект'},{'Клавиша  \\  или  /bounce sync','Начать прыжок в момент нажатия. Нажми в такт удару музыки.'},{'/bounce sync reset','Вернуть исходный ритм трека'},{'/bmusic ссылка или путь','Своя музыка (файл или ссылка), трек сохраняется в список'},{'/bmusic 2  |  /bmusic del 2','Включить трек №2 из списка  |  удалить его'},{'/bmusic default','Вернуть стандартную музыку'},{'/bounce classic   /bounce bass','Ровные прыжки 135 BPM или прыжки под бас'},{'/bounce shake 0-100','Интенсивность тряски от баса. 0 отключает тряску'},{'/bounce delay -600..600','Сдвиг ритма в миллисекундах'}}}
 }
 local mask=H.modules.MaskTimer
 local minutes,seconds=ui.new.int(30),ui.new.int(0)

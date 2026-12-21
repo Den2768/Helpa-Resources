@@ -1,4 +1,4 @@
--- HELPA-BUILD 216
+-- HELPA-BUILD 217
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -4075,11 +4075,36 @@ Tz34PTU+Pz5aPoA+Kj8yPwAgEwCAAAAAJjCyMMww0TDVMiczWDOSM+czVjRsNAc1yjXSNeQ1BzYaNiU2
     function M.main()
         M.refresh()
     end
+    local pending=false
     function M.settings()
-        if not running() then return false end
+        if pending then return true end
         local send=sampProcessChatInput or sampSendChat
-        if not send then return false end
-        send('/mc menu')
+        if not running() or not send then return false end
+        pending=true
+        lua_thread.create(function()
+            local ok,err=pcall(function()
+                -- Wait for chat and mimgui to finish releasing the cursor.
+                wait(160)
+                local clear=0
+                for i=1,60 do
+                    if not isSampAvailable() or H.open[0] or isPauseMenuActive() then return end
+                    if sampIsChatInputActive() or sampIsDialogActive() or sampIsScoreboardOpen() or sampIsCursorActive() then
+                        clear=0
+                    else
+                        clear=clear+1
+                        if clear>=3 then
+                            if running() then send('/mc menu') end
+                            return
+                        end
+                    end
+                    wait(20)
+                end
+                print('[Helpa] ModernCore: another UI owns the cursor')
+                sampAddChatMessage('[Helpa] Close other menus and retry /f12',0xFFA969)
+            end)
+            pending=false
+            if not ok then print('[Helpa] ModernCore menu: '..tostring(err)) end
+        end)
         return true
     end
 end)

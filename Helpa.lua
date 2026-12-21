@@ -1,6 +1,13 @@
--- HELPA-BUILD 210
+-- HELPA-BUILD 211
 script_name('Helpa')
-script_version('206')
+local buildNumber=(function()
+    local f=io.open(thisScript().path,'rb')
+    if not f then return 0 end
+    local line=f:read('*l') or ''
+    f:close()
+    return tonumber(line:match('^%-%- HELPA%-BUILD (%d+)')) or 0
+end)()
+script_version(tostring(buildNumber))
 script_description('Arizona RP: /helpa')
 -- ===== Обновление через GitHub (автор меняет один раз перед раздачей) =====
 -- url: папка на GitHub, где лежат manifest.txt, Helpa.lua и patches/. Обязательно с / на конце.
@@ -21,7 +28,7 @@ local Portable=(function()
     local cfg=dir..'\\config'
     local root=cfg..'\\HelpaPack\\'..id
     local sky=cfg..'\\HelpaSky'
-    local resources={root=root,ai=sky..'\\Engine_'..id,version=206,
+    local resources={root=root,ai=sky..'\\Engine_'..id,version=buildNumber,
         updates=cfg..'\\HelpaUpdates',online=false}
     local files={
         {'pack/DealerModels45.dll',126464,'8e2c582d30b3526cdf6478cc85ad710331caa598a6fac57d86544324f0010ee0',20927388},
@@ -7630,30 +7637,91 @@ function Core.swap(newPath,destPath)
 end
 
 -- Скачивание через MoonLoader. Вызывать только из потока (внутри wait).
-function Core.fetch(url,dest)
-    os.remove(dest)
-    url=url..(url:find('?',1,true) and '&' or '?')..'t='..os.time()
-    if downloadUrlToFile then
-        local done=false
-        local ok,dl=pcall(function() return require('moonloader').download_status end)
-        downloadUrlToFile(url,dest,function(_,status)
-            if ok and dl and status==dl.STATUSEX_ENDDOWNLOAD then done=true end
-        end)
-        local started=os.clock()
-        while not done and os.clock()-started<120 do wait(100) end
-    else
-        local ffi=require 'ffi'
-        pcall(ffi.cdef,'long __stdcall URLDownloadToFileA(void*,const char*,const char*,unsigned long,void*);')
-        if ffi.load('urlmon').URLDownloadToFileA(nil,url,dest,0,nil)~=0 then return false end
+local function systemFetch(url,dest)
+    if not url:match('^https://raw%.githubusercontent%.com/[%w%._/%-]+%?t=%d+$') then return false end
+    local ffi=require 'ffi'
+    local k=ffi.load('kernel32')
+    if not package.loaded.helpaProc211 then
+        ffi.cdef[[
+        typedef struct { unsigned int size; unsigned char rest[64]; } HStart211;
+        typedef struct { void *process,*thread; unsigned int pid,tid; } HProc211;
+        int __stdcall CreateProcessA(const char*,char*,void*,void*,int,unsigned int,void*,const char*,HStart211*,HProc211*);
+        unsigned int __stdcall WaitForSingleObject(void*,unsigned int);
+        int __stdcall GetExitCodeProcess(void*,unsigned int*);
+        int __stdcall CloseHandle(void*);
+        unsigned int __stdcall GetSystemDirectoryA(char*,unsigned int);
+        ]]
+        package.loaded.helpaProc211=true
     end
-    return exists(dest)
+    if ffi.abi('64bit') then return false end
+    local path=ffi.new('char[512]')
+    local n=k.GetSystemDirectoryA(path,512)
+    if n==0 or n>=512 then return false end
+    local exe=ffi.string(path)..'\\curl.exe'
+    local dir,name=dest:match('^(.*)\\([%w%.]+)$')
+    if not dir then return false end
+    local cmd='"'..exe..'" -q -fsS --connect-timeout 5 --max-time 14 -o "'..name..'" "'..url..'"'
+    local si,pi=ffi.new('HStart211[1]'),ffi.new('HProc211[1]')
+    si[0].size=ffi.sizeof(si)
+    if k.CreateProcessA(exe,ffi.new('char[?]',#cmd+1,cmd),nil,nil,0,0x08000000,nil,dir,si,pi)==0 then return false end
+    k.CloseHandle(pi[0].thread)
+    local h=pi[0].process
+    for i=1,170 do
+        if k.WaitForSingleObject(h,0)~=258 then break end
+        wait(100)
+    end
+    local code=ffi.new('unsigned int[1]',999)
+    k.GetExitCodeProcess(h,code)
+    k.CloseHandle(h)
+    print('[Helpa] GitHub curl '..name..' exit='..tonumber(code[0]))
+    return code[0]==0
 end
-
+function Core.fetch(url,dest)
+    local stamp=tostring(os.time())
+    local tmp=dest..'.'..stamp
+    local probe=io.open(tmp,'wb')
+    if not probe then return false,'Нет записи в config\\HelpaUpdater' end
+    probe:close()
+    os.remove(tmp)
+    local function finish(path)
+        local f=io.open(path,'rb')
+        if not f then return false end
+        local size=f:seek('end')
+        f:close()
+        if not size or size==0 then return false end
+        os.remove(dest)
+        return os.rename(path,dest) and true or false
+    end
+    local link=url..'?t='..stamp
+    local ok,res=pcall(systemFetch,link,tmp)
+    if ok and res and finish(tmp) then return true end
+    if not ok then print('[Helpa] GitHub: '..tostring(res)) end
+    os.remove(tmp)
+    if downloadUrlToFile then
+        local alt=tmp..'.ml'
+        local done,expired=false,false
+        local valid,dl=pcall(function() return require('moonloader').download_status end)
+        local started=pcall(downloadUrlToFile,url,alt,function(_,status)
+            if (valid and dl and status==dl.STATUSEX_ENDDOWNLOAD) or status==6 then
+                done=true
+                if expired then os.remove(alt) end
+            end
+        end)
+        if started then
+            for i=1,200 do if done then break end wait(100) end
+            if done and finish(alt) then return true end
+            expired=true
+            os.remove(alt)
+        end
+    end
+    return false,'Не удалось получить '..(url:match('[^/]+$') or 'файл')..' с GitHub'
+end
 -- ---------- Ядро обновления (без интерфейса) ----------
 function Core.check(env)
     -- env: baseUrl, workDir, targetPath, targetName, fetch
     local manifestPath=env.workDir..'manifest.txt'
-    if not env.fetch(env.baseUrl..'manifest.txt',manifestPath) then return nil,'net','Нет связи с GitHub' end
+    local fetched,reason=env.fetch(env.baseUrl..'manifest.txt',manifestPath)
+    if not fetched then return nil,'net',reason or 'Ошибка загрузки manifest.txt' end
     local text=readAll(manifestPath)
     os.remove(manifestPath)
     local m=text and Core.parseManifest(text)
@@ -7799,7 +7867,7 @@ local function check(manual)
         Core.mkdir((env.workDir:gsub('\\$','')))
         local r,code,msg=Core.check(env)
         if not r then
-            S.status=code=='net' and 'Нет связи с GitHub' or 'Проверка не удалась'
+            S.status=code=='net' and msg or 'Проверка не удалась'
             if manual then chat(msg,0xFFA969) end
             return
         end
@@ -7843,7 +7911,7 @@ local function apply()
     end
     if not done then
         S.status='Обновление не применено'
-        chat('Обновление не применено: '..(explain[code] or msg or tostring(code)),0xFFA969)
+        chat('Обновление не применено: '..(msg or explain[code] or tostring(code)),0xFFA969)
         if msg then print('[Helpa] Update '..tostring(code)..': '..tostring(msg)) end
         return
     end

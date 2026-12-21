@@ -1,4 +1,4 @@
--- HELPA-BUILD 212
+-- HELPA-BUILD 213
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -134,6 +134,20 @@ local Portable=(function()
                 if digest(src)==item[3] then return src end
             end
         end
+    end
+    do
+        local path=root..'\\HelpaWeb213.exe'
+        local expected='599e21e7b821e6fbaa1d4c7f017b37eabae6a4efaaddb96f603df65a32d82087'
+        if digest(path)~=expected then
+            local data='TVqQAAMAAAAEAAAA//8AALgAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAA4fug4AtAnNIbgBTM0hVGhpcyBwcm9ncmFtIGNhbm5vdCBiZSBydW4gaW4gRE9TIG1vZGUuDQ0KJAAAAAAAAABQRQAATAEDAAZeKWsAAAAAAAAAAOAAAgELAQsAACoAAAAIAAAAAAAA7kgAAAAgAAAAYAAAAABAAAAgAAAAAgAABAAAAAAAAAAEAAAAAAAAAACgAAAAAgAAAAAAAAIAQIUAABAAABAAAAAAEAAAEAAAAAAAABAAAAAAAAAAAAAAAJhIAABTAAAAAGAAAOAEAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAACAAAAAAAAAAAAAAACCAAAEgAAAAAAAAAAAAAAC50ZXh0AAAA9CgAAAAgAAAAKgAAAAIAAAAAAAAAAAAAAAAAACAAAGAucnNyYwAAAOAEAAAAYAAAAAYAAAAsAAAAAAAAAAAAAAAAAABAAABALnJlbG9jAAAMAAAAAIAAAAACAAAAMgAAAAAAAAAAAAAAAAAAQAAAQgAAAAAAAAAAAAAAAAAAAADQSAAAAAAAAEgAAAACAAUAxCwAANQbAAABAAAACAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADJ+AQAABAIoBAAACipOAigBAAAGAxZzBQAACigGAAAKKioCLQZzBwAACnoqEzACAGUAAAABAAARAigIAAAKdA4AAAEKBnIBAABwbwkAAAoGIDB1AABvCgAACgYgyK8AAG8LAAAKBm8MAAAKdAIAAAELB28NAAAKIMgAAAAzFwdvDgAACm8PAAAKch0AAHAoEAAACisBFigDAAAGByoAAAAbMAQAWgAAAAIAABEWagoDFxgWcxEAAAoLIAAAAQCNFgAAAQwrGgYJalgKBgT+Ahb+ASgDAAAGBwgWCW8SAAAKAggWCI5pbxMAAAolDRYw1gYE/gEoAwAABt4KBywGB28UAAAK3CoAAAEQAAACAA0AQk8ACgAAAAAeAigVAAAKKpICKAEAAAYoFwAACiwVAigBAAAGcxgAAAooGQAAChZq/gIqFipKA28aAAAKAnsMAAAEKBAAAAoqGzAFADQDAAADAAARBX4FAAAELREU/gYKAAAGcxsAAAqABQAABH4FAAAEKAEAACssASpyKQAAcAQoAgAABhQKcj8AAHACcnsAAHAoHQAACigEAAAGCwdvHgAACnMfAAAKDHMgAAAKCG8hAAAKKAIAACsNCW8WAAAGExIWExMrIRESEROaEwQRBG8NAAAGAygQAAAKLAURBAorDhETF1gTExETERKOaTLX3goILAYIbxQAAArc3goHLAYHbxQAAArcBiwyBm8TAAAGFmoxKAZvEwAABiAAsQgZai8aBm8PAAAGLBIGbw8AAAZynQAAcCgjAAAKKwEWKAMAAAYGbxEAAAYTBREFcskAAHACcvEAAHAoHQAAChtvJAAACiwVEQVyGQEAcAMoJQAAChpvJgAACisBFigDAAAGfgMAAAQDKAQAAAoTBhEFKAQAAAYTBxEHbx4AAAoTCBEIEQYGbxMAAAYoBQAABt4MEQgsBxEIbxQAAArc3gwRBywHEQdvFAAACtwoJwAAChMJEQYoKAAAChMKch0BAHARCREKbykAAAooKgAACnItAQBwcjEBAHBvKwAACm8sAAAKKCUAAAoGbw8AAAYoEAAACigDAAAG3gwRCiwHEQpvFAAACtzeDBEJLAcRCW8UAAAK3ANyMwEAcG8tAAAKOcgAAAARBiguAAAKEwsFExQWExU4mwAAABQTDnMZAAAGEw8RDxEUERWafQwAAAQRC28vAAAKEQ4tDxEP/gYaAAAGczAAAAoTDhEOKAMAACsTDBEMLBwRDG8yAAAKFmoxEREMbzIAAAoggHTSGmr+BCsBFigDAAAGEQxvMwAAChMNEQ1+AwAABBEPewwAAAQoBAAAChEMbzIAAAooBQAABt4MEQ0sBxENbxQAAArcERUXWBMVERURFI5pP1r////eDBELLAcRC28UAAAK3AUTFhYTFyttERYRF5oTEBEQKAEAAAYTERERKBcAAAosOxERcxgAAAooGQAAChZqMD4RERERcj0BAHAoNAAAChMYEhhyQQEAcCg1AAAKckUBAHAoNgAACig3AAAKfgMAAAQRECgEAAAKEREoNwAAChEXF1gTFxEXERaOaTKLKgFkAAACAFUASZ4ACgAAAAACAEkAYaoACgAAAAACAEsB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ZF91cmwAZ2V0X3NpemUAc2V0X3NpemUAPG5hbWU+a19fQmFja2luZ0ZpZWxkADxkaWdlc3Q+a19fQmFja2luZ0ZpZWxkADxicm93c2VyX2Rvd25sb2FkX3VybD5rX19CYWNraW5nRmllbGQAPHNpemU+a19fQmFja2luZ0ZpZWxkAG5hbWUAZGlnZXN0AGJyb3dzZXJfZG93bmxvYWRfdXJsAHNpemUAZ2V0X2Fzc2V0cwBzZXRfYXNzZXRzADxhc3NldHM+a19fQmFja2luZ0ZpZWxkAGFzc2V0cwB2YWx1ZQBvawB1cmwAc3JjAHJlcG8AcGhhc2UAbmVlZGVkAFBhcmFtQXJyYXlBdHRyaWJ1dGUAdQBhcmdzAFN5c3RlbS5SdW50aW1lLkNvbXBpbGVyU2VydmljZXMAQ29tcGlsYXRpb25SZWxheGF0aW9uc0F0dHJpYnV0ZQBSdW50aW1lQ29tcGF0aWJpbGl0eUF0dHJpYnV0ZQBXZWJBdWRpbwBQYXRoAENvbWJpbmUAU3lzdGVtLlRleHQAVVRGOEVuY29kaW5nAEZpbGUARW5jb2RpbmcAV3JpdGVBbGxUZXh0AEludmFsaWREYXRhRXhjZXB0aW9uAFdlYlJlcXVlc3QAQ3JlYXRlAEh0dHBXZWJSZXF1ZXN0AHNldF9Vc2VyQWdlbnQAc2V0X1RpbWVvdXQAc2V0X1JlYWRXcml0ZVRpbWVvdXQAV2ViUmVzcG9uc2UAR2V0UmVzcG9uc2UASHR0cFN0YXR1c0NvZGUAZ2V0X1N0YXR1c0NvZGUAZ2V0X1Jlc3BvbnNlVXJpAGdldF9TY2hlbWUAU3RyaW5nAG9wX0VxdWFsaXR5AEZpbGVTdHJlYW0ARmlsZU1vZGUARmlsZUFjY2VzcwBGaWxlU2hhcmUAQnl0ZQBSZWFkAElEaXNwb3NhYmxlAERpc3Bvc2UAPD5jX19EaXNwbGF5Q2xhc3M0AGZpbGUAU3lzdGVtLklPLkNvbXByZXNzaW9uAFppcEFyY2hpdmVFbnRyeQA8R2V0VG9vbD5iX18xAGl0ZW0APEdldFRvb2w+Yl9fMABuAFByZWRpY2F0ZWAxAENTJDw+OV9fQ2FjaGVkQW5vbnltb3VzTWV0aG9kRGVsZWdhdGUyAENvbXBpbGVyR2VuZXJhdGVkQXR0cmlidXRlAEV4aXN0cwBGaWxlSW5mbwBnZXRfTGVuZ3RoAGdldF9OYW1lAEFycmF5AFRydWVGb3JBbGwAQ29uY2F0AEdldFJlc3BvbnNlU3RyZWFtAFN0cmVhbVJlYWRlcgBTeXN0ZW0uV2ViLkV4dGVuc2lvbnMAU3lzdGVtLldlYi5TY3JpcHQuU2VyaWFsaXphdGlvbgBKYXZhU2NyaXB0U2VyaWFsaXplcgBUZXh0UmVhZGVyAFJlYWRUb0VuZABEZXNlcmlhbGl6ZQBTeXN0ZW0uVGV4dC5SZWd1bGFyRXhwcmVzc2lvbnMAUmVnZXgASXNNYXRjaABTdHJpbmdDb21wYXJpc29uAFN0YXJ0c1dpdGgARW5kc1dpdGgAU3lzdGVtLlNlY3VyaXR5LkNyeXB0b2dyYXBoeQBTSEEyNTYAT3BlblJlYWQASGFzaEFsZ29yaXRobQBDb21wdXRlSGFzaABCaXRDb252ZXJ0ZXIAVG9TdHJpbmcAUmVwbGFjZQBUb0xvd2VySW52YXJpYW50AFN5c3RlbS5JTy5Db21wcmVzc2lvbi5GaWxlU3lzdGVtAFppcEZpbGUAWmlwQXJjaGl2ZQBTeXN0ZW0uQ29sbGVjdGlvbnMuT2JqZWN0TW9kZWwAUmVhZE9ubHlDb2xsZWN0aW9uYDEAZ2V0X0VudHJpZXMARnVuY2AyAFN5c3RlbS5Db3JlAFN5c3RlbS5MaW5xAEVudW1lcmFibGUAU3lzdGVtLkNvbGxlY3Rpb25zLkdlbmVyaWMASUVudW1lcmFibGVgMQBGaXJzdE9yRGVmYXVsdABHdWlkAE5ld0d1aWQATW92ZQBTeXN0ZW0uRGlhZ25vc3RpY3MARGF0YVJlY2VpdmVkRXZlbnRBcmdzADxGZXRjaD5iX182AHNlbmRlcgBlAERhdGFSZWNlaXZlZEV2ZW50SGFuZGxlcgBDUyQ8PjlfX0NhY2hlZEFub255bW91c01ldGhvZERlbGVnYXRlNwBnZXRfQWJzb2x1dGVQYXRoAEdldEV4dGVuc2lvbgBDaGFyAFRyaW1TdGFydABDb250YWlucwBnZXRfQ29udGVudExlbmd0aABnZXRfQ29udGVudFR5cGUAZ2V0X0FTQ0lJAEdldFN0cmluZwBTdWJzdHJpbmcAQ29weQBHZXRGaWxlTmFtZVdpdGhvdXRFeHRlbnNpb24AVW5lc2NhcGVEYXRhU3RyaW5nAGdldF9BYnNvbHV0ZVVyaQBQcm9jZXNzU3RhcnRJbmZvAHNldF9Xb3JraW5nRGlyZWN0b3J5AHNldF9Vc2VTaGVsbEV4ZWN1dGUAc2V0X0NyZWF0ZU5vV2luZG93AHNldF9SZWRpcmVjdFN0YW5kYXJkRXJyb3IAUHJvY2VzcwBTdGFydABhZGRfRXJyb3JEYXRhUmVjZWl2ZWQAQmVnaW5FcnJvclJlYWRMaW5lAFdhaXRGb3JFeGl0AEtpbGwAVGltZW91dEV4Y2VwdGlvbgBGaWxlU3lzdGVtSW5mbwBnZXRfRXhpc3RzAERpcmVjdG9yeUluZm8Ab3BfSW5lcXVhbGl0eQBSZWFkQWxsVGV4dABEZWxldGUAVXJpS2luZABnZXRfVXNlckluZm8AU2VydmljZVBvaW50TWFuYWdlcgBTZWN1cml0eVByb3RvY29sVHlwZQBzZXRfU2VjdXJpdHlQcm90b2NvbABEaXJlY3RvcnkAQ3JlYXRlRGlyZWN0b3J5AEV4Y2VwdGlvbgBUeXBlAEdldFR5cGUAU3lzdGVtLlJlZmxlY3Rpb24ATWVtYmVySW5mbwAuY2N0b3IARW52aXJvbm1lbnQAZ2V0X0N1cnJlbnREaXJlY3RvcnkAAAAbSABlAGwAcABhAC0ATQB1AHMAaQBjAC8AMQABC2gAdAB0AHAAcwAAFXMAdABhAHQAdQBzAC4AdAB4AHQAADtoAHQAdABwAHMAOgAvAC8AYQBwAGkALgBnAGkAdABoAHUAYgAuAGMAbwBtAC8AcgBlAHAAbwBzAC8AACEvAHIAZQBsAGUAYQBzAGUAcwAvAGwAYQB0AGUAcwB0AAArXgBzAGgAYQAyADUANgA6AFsAYQAtAGYAMAAtADkAXQB7ADYANAB9ACQAASdoAHQAdABwAHMAOgAvAC8AZwBpAHQAaAB1AGIALgBjAG8AbQAvAAAnLwByAGUAbABlAGEAcwBlAHMALwBkAG8AdwBuAGwAbwBhAGQALwAAAy8AAA9zAGgAYQAyADUANgA6AAADLQABAQAJLgB6AGkAcAAAAy4AAANOAAAJLgBvAGwAZAAABWQAbAAAF00AbwB6AGkAbABsAGEALwA1AC4AMAAAC3QAZQB4AHQALwAADWQAaQByAGUAYwB0AAAHSQBEADMAAAlPAGcAZwBTAAAJZgBMAGEAQwAACWYAdAB5AHAAAAlXAEEAVgBFAAANdAByAGEAYwBrAF8AAA10AGkAdABsAGUAXwAACS4AdAB4AHQAABt5AHQALQBkAGwAcAAvAHkAdAAtAGQAbABwAAEVeQB0AC0AZABsAHAALgBlAHgAZQABBXkAdAAAgaEtAC0AaQBnAG4AbwByAGUALQBjAG8AbgBmAGkAZwAgAC0ALQBuAG8ALQBwAGwAdQBnAGkAbgAtAGQAaQByAHMAIAAtAC0AbgBvAC0AcABsAGEAeQBsAGkAcwB0ACAALQAtAHAAbABhAHkAbABpAHMAdAAtAGUAbgBkACAAMQAgAC0ALQBtAGEAeAAtAGQAbwB3AG4AbABvAGEAZABzACAAMQAgAC0ALQBuAG8ALQBwAHIAbwBnAHIAZQBzAHMAIAAtAC0AbgBvAC0AYwBhAGMAaABlAC0AZABpAHIAIAAtAC0AcgBlAHQAcgBpAGUAcwAgADEAIAAtAC0AcwBvAGMAawBlAHQALQB0AGkAbQBlAG8AdQB0ACAAMQAyACAALQAtAGYAaQB4AHUAcAAgAG4AZQB2AGUAcgAgAC0ALQBtAGEAeAAtAGYAaQBsAGUAcwBpAHoAZQAgADEAMAAwAE0AIAAtAC0AbgBvAC0AcwBpAG0AdQBsAGEAdABlACAALQAtAGUAbgBjAG8AZABpAG4AZwAgAHUAdABmAC0AOAAgAAGAnS0AZgAgACIAYgBhAFsAZQB4AHQAPQBtADQAYQBdAC8AYgBhAFsAZQB4AHQAPQBtAHAAMwBdAC8AYgBhAFsAZQB4AHQAPQBvAGcAZwBdAC8AYgBhAFsAZQB4AHQAPQBmAGwAYQBjAF0ALwBiAGEAWwBlAHgAdAA9AHcAYQB2AF0ALwBiAGEAWwBlAHgAdAA9AGEAYQBjAF0AIgAgAAFVLQAtAHAAcgBpAG4AdAAtAHQAbwAtAGYAaQBsAGUAIABiAGUAZgBvAHIAZQBfAGQAbAA6ACUAKAB0AGkAdABsAGUAKQBzACAAdABpAHQAbABlAF8AAR0uAHQAeAB0ACAALQBvACAAdAByAGEAYwBrAF8AARsuACUAKABlAHgAdAApAHMAIAAtAC0AIAAiAAEDIgAAJ1wAQQB3AGUAYgBbADAALQA5AGEALQBmAF0AewAxADYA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AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAADAAAAPA4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=='
+            local buf=ffi.new('unsigned char[?]',#data)
+            local size=ffi.new('unsigned long[1]',#data)
+            if crypt.CryptStringToBinaryA(data,#data,1,buf,size,nil,nil)~=0 then
+                local f=io.open(path,'wb')
+                if f then f:write(ffi.string(buf,size[0]));f:close() end
+            end
+        end
+        if digest(path)==expected then resources.webAudio=path end
     end
     local needs={}
     for _,item in ipairs(files) do
@@ -4936,7 +4950,7 @@ end
 local shake=ui.new.int(25)
 local delay=ui.new.int(0)
 local legacyDelay=0
-local srcBuf=ui.new.char[512]()
+local srcBuf=ui.new.char[8192]()
 local savedSource,sourceApplied
 local musicDir=getWorkingDirectory()..'\\config\\DealerBounceMusic'
 local musicCfg=getWorkingDirectory()..'\\config\\DealerBounceMusic.txt'
@@ -5287,23 +5301,45 @@ local function youtubeId(src)
     if not id or #id~=11 or id:find('[^a-zA-Z0-9_%-]') then return nil end
     return id
 end
-local function startDownload(id)
+local function webId(src)
+    if not src:lower():match('^https?://') then return end
+    local a,b=5381,65599
+    for i=1,#src do
+        a=(a*33+src:byte(i))%4294967296
+        b=(b*65599+src:byte(i))%4294967296
+    end
+    return ('web%08x%08x'):format(a,b)
+end
+local function startDownload(id,url)
     ensureDir()
     local m4a=musicDir..'\\track_'..id..'.m4a'
     if fileExists(m4a) then beginTrack(m4a) return end
     local mp3=musicDir..'\\track_'..id..'.mp3'
     if fileExists(mp3) then beginTrack(mp3) return end
+    local exe=Portable.root..'\\HelpaMusic.exe'
+    if url then
+        for _,ext in ipairs({'ogg','flac','wav','aac'}) do
+            local path=musicDir..'\\track_'..id..'.'..ext
+            if fileExists(path) then beginTrack(path);return end
+        end
+        exe=Portable.webAudio
+        if not exe then noticeFor('Загрузчик аудио недоступен',4000);return end
+        local f=io.open(musicDir..'\\url_'..id..'.txt','wb')
+        if not f then noticeFor('Не удалось сохранить ссылку',4000);return end
+        f:write(url);f:close()
+        os.remove(musicDir..'\\title_'..id..'.txt')
+    end
     os.remove(musicDir..'\\done_'..id..'.txt')
     os.remove(musicDir..'\\status.txt')
     os.remove(musicDir..'\\log.txt')
     local okLaunch,launched=pcall(function()
         pcall(ffi.cdef,'void* __stdcall ShellExecuteA(void*,const char*,const char*,const char*,const char*,int);')
-        local r=ffi.load('shell32').ShellExecuteA(nil,'open',Portable.root..'\\HelpaMusic.exe',id,musicDir,0)
+        local r=ffi.load('shell32').ShellExecuteA(nil,'open',exe,id,musicDir,0)
         return tonumber(ffi.cast('intptr_t',r))>32
     end)
-    if not okLaunch or not launched then noticeFor('Не запустился импорт YouTube. Можно выбрать файл MP3',4000) return end
-    dl={id=id,t0=os.clock(),shown=0,next=0,status='dl'}
-    noticeFor('Скачиваю с YouTube…',2000)
+    if not okLaunch or not launched then noticeFor('Не запустился импорт аудио. Можно выбрать файл MP3',4000) return end
+    dl={id=id,url=url,t0=os.clock(),shown=0,next=0,status='dl'}
+    noticeFor('Загружаю аудио…',2000)
 end
 local STATUS_TEXT={
     yt='Скачиваю yt-dlp (один раз)',
@@ -5330,9 +5366,10 @@ local function pollDownload()
         local raw=readAll(musicDir..'\\title_'..d.id..'.txt')
         if raw then
             raw=raw:gsub('^\239\187\191',''):match('^[^\r\n]+')
-            if raw and raw~='' then libAdd('https://www.youtube.com/watch?v='..d.id,raw:sub(1,80)) end
+            if raw and raw~='' then libAdd(d.url or 'https://www.youtube.com/watch?v='..d.id,raw:sub(1,80)) end
         end
-        beginTrack(musicDir..'\\track_'..d.id..'.m4a')
+        local ext=mark:match('^ok:([a-z0-9]+)$') or 'm4a'
+        beginTrack(musicDir..'\\track_'..d.id..'.'..ext)
         return
     elseif mark then failed=true
     elseif not st and os.clock()-d.t0>20 then
@@ -5347,7 +5384,8 @@ local function pollDownload()
             if line:find('ERROR',1,true) or last=='' then last=line end
         end
         print('[DealerBounce] download log: '..log:sub(-800))
-        if last:find('format is not available',1,true) then noticeFor('Нет отдельной дорожки M4A. Видео не загружалось.',5000)
+        if d.url then noticeFor('Аудио недоступно. Попробуй прямую ссылку на песню или файл.',6500)
+        elseif last:find('format is not available',1,true) then noticeFor('Нет отдельной дорожки M4A. Видео не загружалось.',5000)
         elseif last=='' then noticeFor('Не скачалось. Проверь подключение или выбери свой MP3',6000)
         else noticeFor('Не скачалось: '..last:sub(1,70),6000) end
     elseif os.clock()-d.shown>2 then
@@ -5362,7 +5400,19 @@ local function useSource(src,silent)
     src=src:gsub('^"(.*)"$','%1')
     if src=='' or src:lower()=='default' then useDefault(silent) return end
     sourceApplied=true
-    if src:lower():find('youtu',1,true) and not fileExists(src) then
+    if src:lower():match('^https?://') then
+        if #src>8191 or src:find('[%c"\\]') or src:match('^.-://[^/]*@') then noticeFor('Некорректная ссылка',3000);return end
+        local host=src:lower():match('^https?://([^/:?#]+)') or ''
+        local yt=host=='youtu.be' or host=='youtube.com' or host:match('%.youtube%.com$')
+        local key=yt and youtubeId(src)
+        if not key then
+            if dl then noticeFor('Подожди завершения текущей загрузки',3000);return end
+            savedSource=src
+            if not libIndex(src) then libAdd(src,host) end
+            changedAt=getGameTimer()
+            startDownload(webId(src),src)
+            return
+        end
         if dl then noticeFor('Подожди завершения текущей загрузки',3000);return end
         local id=youtubeId(src)
         if not id then noticeFor('Не понял ссылку YouTube',3000) return end
@@ -5425,7 +5475,11 @@ local function removeItem(i)
     if not item then return end
     if savedSource==item.src then useDefault(true) end
     table.remove(library,i)
-    local id=youtubeId(item.src)
+    local id=webId(item.src)
+    if item.src:match('^https://www%.youtube%.com/watch%?v=') then id=youtubeId(item.src) or id end
+    if id then
+        for _,ext in ipairs({'ogg','flac','wav','aac'}) do os.remove(musicDir..'\\track_'..id..'.'..ext) end
+    end
     if id then
         os.remove(musicDir..'\\track_'..id..'.mp3')
         os.remove(musicDir..'\\track_'..id..'.m4a')
@@ -5438,8 +5492,8 @@ end
 local function pasteFromClipboard()
     local p=ui.GetClipboardText()
     if p==nil then return end
-    local text=ffi.string(p):gsub('%c',''):sub(1,511)
-    ffi.fill(srcBuf,512)
+    local text=ffi.string(p):gsub('%c',''):sub(1,8191)
+    ffi.fill(srcBuf,ffi.sizeof(srcBuf))
     ffi.copy(srcBuf,text)
 end
 local function musicCommand(arg)
@@ -5846,7 +5900,7 @@ end,function()
                 ui.PopTextWrapPos()
                 if ui.Button('Сменить устройство звука',V(272,29)) then switchOutput() end
             end
-            ui.TextUnformatted('Ссылка YouTube или путь к файлу + Enter')
+            ui.TextUnformatted('Ссылка на песню или файл + Enter')
             ui.PushItemWidth(272)
             local itf=ui.InputTextFlags
             if focusSource then ui.SetKeyboardFocusHere(0);focusSource=false end
@@ -5858,7 +5912,7 @@ end,function()
             ui.PopItemWidth()
             if ui.Button('Вставить из буфера',V(132,29)) then pasteFromClipboard();focusSource=true end
             ui.SameLine()
-            if ui.Button('Очистить',V(132,29)) then ffi.fill(srcBuf,512) end
+            if ui.Button('Очистить',V(132,29)) then ffi.fill(srcBuf,ffi.sizeof(srcBuf)) end
             ui.TextUnformatted('Сохранённые треки (нажми, чтобы включить)')
             ui.BeginChild('##bounce_lib',V(272,130),true)
             local removeIndex
@@ -6061,7 +6115,7 @@ local pages={
   help={{'/nebo','Переключить небо'},{'/nebo on   /nebo off','Включить купол или выключить эффект'},{'/nebo classic','Использовать старый режим RealSkybox'},{'/nebo status','Проверить отрисовку'}}},
  {id='DealerBounce',title='Прыжки под музыку',
   about='Выбери ровные прыжки без звука или включи музыку. Высота, сжатие и выбор персонажей или машин доступны в обоих режимах.',
-  help={{'/bounce','Переключить эффект'},{'/bounce on   /bounce off','Включить или выключить'},{'/bmenu   или   /bounce menu','Открыть настройки'},{'/bounce silent','Без музыки, темп 60–210 BPM в /bmenu'},{'/bounce sound','Запустить с музыкой'},{'/bounce device','Следующее устройство звука'},{'/bounce cars','Только машины'},{'/bounce peds','Только персонажи'},{'/bounce all','Все вместе'},{'/bvol 35   или   /bounce vol 35','Громкость от 0 до 100'},{'/bounce power 30','Сила прыжка от 5 до 60'},{'/bounce status','Проверить состояние'},{'End','Выключить эффект'},{'Клавиша  \\  или  /bounce sync','Начать прыжок в момент нажатия. Нажми в такт удару музыки.'},{'/bounce sync reset','Вернуть исходный ритм трека'},{'/bmusic ссылка или путь','Своя музыка (файл или YouTube), трек сохраняется в список'},{'/bmusic 2  |  /bmusic del 2','Включить трек №2 из списка  |  удалить его'},{'/bmusic default','Вернуть стандартную музыку'},{'/bounce classic   /bounce bass','Ровные прыжки 135 BPM или прыжки под бас'},{'/bounce shake 0-100','Интенсивность тряски от баса. 0 отключает тряску'},{'/bounce delay -600..600','Сдвиг ритма в миллисекундах'}}}
+  help={{'/bounce','Переключить эффект'},{'/bounce on   /bounce off','Включить или выключить'},{'/bmenu   или   /bounce menu','Открыть настройки'},{'/bounce silent','Без музыки, темп 60–210 BPM в /bmenu'},{'/bounce sound','Запустить с музыкой'},{'/bounce device','Следующее устройство звука'},{'/bounce cars','Только машины'},{'/bounce peds','Только персонажи'},{'/bounce all','Все вместе'},{'/bvol 35   или   /bounce vol 35','Громкость от 0 до 100'},{'/bounce power 30','Сила прыжка от 5 до 60'},{'/bounce status','Проверить состояние'},{'End','Выключить эффект'},{'Клавиша  \\  или  /bounce sync','Начать прыжок в момент нажатия. Нажми в такт удару музыки.'},{'/bounce sync reset','Вернуть исходный ритм трека'},{'/bmusic ссылка или путь','Своя музыка (файл или ссылка), трек сохраняется в список'},{'/bmusic 2  |  /bmusic del 2','Включить трек №2 из списка  |  удалить его'},{'/bmusic default','Вернуть стандартную музыку'},{'/bounce classic   /bounce bass','Ровные прыжки 135 BPM или прыжки под бас'},{'/bounce shake 0-100','Интенсивность тряски от баса. 0 отключает тряску'},{'/bounce delay -600..600','Сдвиг ритма в миллисекундах'}}}
 }
 local mask=H.modules.MaskTimer
 local minutes,seconds=ui.new.int(30),ui.new.int(0)
@@ -7002,7 +7056,7 @@ local function details(p,m)
         m.drawTargets(ui.GetContentRegionAvail().x,layout.zoom)
         ui.Spacing()
         if button('Настроить прыжки и звук',-1,true) then ask(m,'bmenu','',true) end
-        text('Для первого импорта по ссылке YouTube загрузятся дополнительные инструменты. Встроенный трек и MP3 работают без интернета.',muted,true)
+        text('Для некоторых сайтов загрузится yt-dlp. Нужна публичная аудиодорожка без защиты. Встроенный трек и MP3 работают без интернета.',muted,true)
         text('В настройках можно выбрать ровные прыжки или прыжки под бас. Для ручной подстройки нажми «В такт» или клавишу \\ на ударе музыки.',muted,true)
         actions(m,'В такт',function() m.sync(false) end,'Сброс ритма',function() m.sync(true) end)
     elseif id=='Nebo' then

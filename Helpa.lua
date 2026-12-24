@@ -1,4 +1,4 @@
--- HELPA-BUILD 229
+-- HELPA-BUILD 249
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -301,9 +301,143 @@ local ui=require 'mimgui'
 local sampEvents=require 'samp.events'
 local V,C=ui.ImVec2,ui.ImVec4
 H.open=ui.new.bool(false)
-H.prefs={ammo=1,vest=1,map=1,mask=1,seconds=1800,payday=1,phone=1,quiet=0}
+-- Единый стиль Arizona для всех окон Helpa. Цвета считаются от выбранного акцента
+H.theme={}
+H.skin={az=function() return false end}
+do
+    local T=H.theme
+    local function hsv(h,s,v)
+        h=h%1
+        local i=math.floor(h*6)
+        local f=h*6-i
+        local p,q,t=v*(1-s),v*(1-f*s),v*(1-(1-f)*s)
+        i=i%6
+        if i==0 then return v,t,p elseif i==1 then return q,v,p elseif i==2 then return p,v,t
+        elseif i==3 then return p,q,v elseif i==4 then return t,p,v end
+        return v,p,q
+    end
+    local function toHsv(r,g,b)
+        local mx,mn=math.max(r,g,b),math.min(r,g,b)
+        local d,h=mx-mn,0
+        if d>0 then
+            if mx==r then h=((g-b)/d)%6 elseif mx==g then h=(b-r)/d+2 else h=(r-g)/d+4 end
+            h=h/6
+        end
+        return h,mx>0 and d/mx or 0,mx
+    end
+    local function pack(r,g,b,a)
+        return math.floor((a or 1)*255+.5)*16777216+math.floor(b*255+.5)*65536+math.floor(g*255+.5)*256+math.floor(r*255+.5)
+    end
+    T.hsv,T.toHsv,T.pack=hsv,toHsv,pack
+    T.default={.98,.82,.22}
+    -- базовые цвета стандартной темы Arizona (RGB 0..1, alpha)
+    local BASE={
+        win={.07,.025,.02,.98},child={0,0,0,.30},popup={.09,.035,.026,.98},border={.42,.17,.11,1},
+        btn={.33,.22,.20,1},btnH={.45,.30,.26,1},btnA={.28,.18,.16,1},
+        head={.45,.18,.10,1},headH={.40,.16,.10,1},headA={.50,.20,.10,1},
+        frame={.20,.08,.06,1},frameH={.27,.11,.08,1},frameA={.32,.13,.09,1},
+        sep={.40,.16,.10,1},title={.16,.055,.04,1},titleA={.30,.11,.07,1},titleC={.12,.04,.03,1},
+        sbg={0,0,0,.25},sgrab={.45,.20,.12,1},sgrabH={.60,.28,.16,1},off={.52,.16,.10,1},
+        g1={34/255,11/255,8/255,1},g2={58/255,19/255,12/255,1},g3={92/255,30/255,18/255,1},g4={46/255,15/255,10/255,1},
+        row={70/255,26/255,20/255,205/255},hov={108/255,40/255,28/255,230/255},sel={128/255,50/255,28/255,245/255},
+        bord={122/255,52/255,38/255,1}
+    }
+    local P={}
+    T.p=P
+    for k,c in pairs(BASE) do P[k]=ui.ImVec4(c[1],c[2],c[3],c[4]) end
+    for _,k in ipairs({'acc','accH','accA','onAcc'}) do P[k]=ui.ImVec4(1,1,1,1) end
+    P.i={}
+    local function set(k,r,g,b,a) local v=P[k];v.x,v.y,v.z,v.w=r,g,b,a end
+    function T.apply(acc)
+        T.acc=acc
+        local a=acc or T.default
+        local dh,sf
+        if acc then
+            local h,s=toHsv(a[1],a[2],a[3])
+            dh,sf=h,math.min(1,s*1.25)
+        end
+        for k,c in pairs(BASE) do
+            local r,g,b=c[1],c[2],c[3]
+            if dh then
+                local _,s0,v0=toHsv(r,g,b)
+                r,g,b=hsv(dh,s0*sf,v0)
+            end
+            set(k,r,g,b,c[4])
+        end
+        set('acc',a[1],a[2],a[3],1)
+        set('accH',a[1]+(1-a[1])*.3,a[2]+(1-a[2])*.3,a[3]+(1-a[3])*.3,1)
+        set('accA',a[1]*.82,a[2]*.82,a[3]*.82,1)
+        if .299*a[1]+.587*a[2]+.114*a[3]>.55 then set('onAcc',.10,.06,.03,1) else set('onAcc',1,1,1,1) end
+        local i=P.i
+        i.g1,i.g2,i.g3,i.g4=pack(P.g1.x,P.g1.y,P.g1.z),pack(P.g2.x,P.g2.y,P.g2.z),pack(P.g3.x,P.g3.y,P.g3.z),pack(P.g4.x,P.g4.y,P.g4.z)
+        i.row=pack(P.row.x,P.row.y,P.row.z,P.row.w)
+        i.hov=pack(P.hov.x,P.hov.y,P.hov.z,P.hov.w)
+        i.sel=pack(P.sel.x,P.sel.y,P.sel.z,P.sel.w)
+        i.bord=pack(P.bord.x,P.bord.y,P.bord.z)
+        i.gold=pack(a[1],a[2],a[3])
+        if T.hook then T.hook() end
+    end
+    T.apply(nil)
+
+    local rawBegin,rawEnd=ui.Begin,ui.End
+    local stack,resolved={}
+    local LIST={{'WindowBg','win'},{'ChildBg','child'},{'PopupBg','popup'},{'Border','border'},
+        {'Button','btn'},{'ButtonHovered','btnH'},{'ButtonActive','btnA'},
+        {'Header','head'},{'HeaderHovered','headH'},{'HeaderActive','headA'},
+        {'FrameBg','frame'},{'FrameBgHovered','frameH'},{'FrameBgActive','frameA'},
+        {'SliderGrab','acc'},{'SliderGrabActive','accH'},{'CheckMark','acc'},
+        {'Separator','sep'},{'TitleBg','title'},{'TitleBgActive','titleA'},{'TitleBgCollapsed','titleC'},
+        {'ScrollbarBg','sbg'},{'ScrollbarGrab','sgrab'},{'ScrollbarGrabHovered','sgrabH'},{'ScrollbarGrabActive','acc'}}
+    ui.Begin=function(name,...)
+        local n,v=0,0
+        if H.skin.az() and type(name)=='string' and not name:find('^##') and not name:find('###helpa_main',1,true) then
+            if not resolved then
+                resolved={}
+                for _,p in ipairs(LIST) do
+                    local ok,k=pcall(function() return ui.Col[p[1]] end)
+                    if ok and k then resolved[#resolved+1]={k,P[p[2]]} end
+                end
+            end
+            for _,p in ipairs(resolved) do ui.PushStyleColor(p[1],p[2]);n=n+1 end
+            ui.PushStyleVarFloat(ui.StyleVar.WindowRounding,12)
+            ui.PushStyleVarFloat(ui.StyleVar.FrameRounding,5)
+            v=2
+        end
+        stack[#stack+1]={n,v}
+        return rawBegin(name,...)
+    end
+    ui.End=function()
+        rawEnd()
+        local e=table.remove(stack)
+        if e then
+            if e[2]>0 then ui.PopStyleVar(e[2]) end
+            if e[1]>0 then ui.PopStyleColor(e[1]) end
+        end
+    end
+    -- выбранная кнопка: акцентного цвета в стиле Arizona, иначе прежняя бирюзовая. Возвращает число цветов для Pop
+    function H.skin.pushSel()
+        if H.skin.az() then
+            ui.PushStyleColor(ui.Col.Button,P.acc);ui.PushStyleColor(ui.Col.ButtonHovered,P.accH)
+            ui.PushStyleColor(ui.Col.ButtonActive,P.accA);ui.PushStyleColor(ui.Col.Text,P.onAcc)
+            return 4
+        end
+        ui.PushStyleColor(ui.Col.Button,ui.ImVec4(.10,.43,.39,1));ui.PushStyleColor(ui.Col.ButtonHovered,ui.ImVec4(.12,.52,.45,1))
+        ui.PushStyleColor(ui.Col.ButtonActive,ui.ImVec4(.09,.35,.32,1))
+        return 3
+    end
+    function H.skin.pushOnOff(on)
+        if H.skin.az() then
+            if on then return H.skin.pushSel() end
+            ui.PushStyleColor(ui.Col.Button,P.off)
+            return 1
+        end
+        ui.PushStyleColor(ui.Col.Button,on and ui.ImVec4(.09,.40,.31,1) or ui.ImVec4(.58,.24,.14,1))
+        return 1
+    end
+end
+H.prefs={ammo=1,vest=1,map=1,mask=1,seconds=1800,payday=1,phone=1,quiet=0,playtime=1}
 local prefPath=getWorkingDirectory()..'\\config\\Helpa.ini'
-local prefKeys={'ammo','vest','map','mask','seconds','payday','phone','quiet'}
+local prefKeys={'ammo','vest','map','mask','seconds','payday','phone','quiet','playtime'}
 do
     local f=io.open(prefPath,'r')
     if f then
@@ -1473,7 +1607,7 @@ local function editor()
     for i,s in ipairs(icons) do
         if (i-1)%10~=0 then ui.SameLine() end
         local p=ui.GetCursorScreenPos()
-        if s==icon then ui.PushStyleColor(ui.Col.Button,C(.16,.56,.63,1)) end
+        if s==icon then ui.PushStyleColor(ui.Col.Button,H.skin.az() and C(.98,.82,.22,1) or C(.16,.56,.63,1)) end
         local chosen=ui.Button('##icon'..i,V(33,31))
         if s==icon then ui.PopStyleColor(1) end
         if chosen then icon=s;status='' end
@@ -1543,9 +1677,9 @@ local panel=ui.OnFrame(function() return menu[0] and active() end,function()
     ui.PushStyleColor(ui.Col.Button,C(.14,.22,.33,1))
     ui.PushStyleColor(ui.Col.TitleBgActive,C(.11,.18,.27,1))
     if ui.Begin('Метки игроков   /tags',menu,W.NoCollapse+W.NoResize) then
-        ui.PushStyleColor(ui.Col.Button,enabled and C(.09,.40,.31,1) or C(.58,.24,.14,1))
+        local nOn=H.skin.pushOnOff(enabled)
         if ui.Button(enabled and 'ВКЛ   |   Скрыть метки' or 'ВЫКЛ   |   Показать метки',V(196,28)) then toggle(not enabled) end
-        ui.PopStyleColor(1)
+        ui.PopStyleColor(nOn)
         ui.SameLine()
         if ui.Button('+ Новый игрок',V(185,28)) then edit() end
         ui.SameLine()
@@ -2341,6 +2475,300 @@ M.reset=function()
 end
 end)
 
+
+-- PlayTime
+H.include('PlayTime',function(M,register)
+local enc=require 'encoding'
+local cfgPath=getWorkingDirectory()..'\\config\\PlayTime.ini'
+local dataPath=getWorkingDirectory()..'\\config\\PlayTimeData.ini'
+local cfg={mode='all',from=10,to=18,days={true,true,true,true,true,true,true},reset='week',resetWd=2,resetHour=0}
+local skinList,skinSet={},{}
+local data={}
+local ver,cfgDirty,dataDirty=0,false,false
+local DAYN={'Вс','Пн','Вт','Ср','Чт','Пт','Сб'}
+M.dayNames=DAYN
+local function clamp(v,a,b)
+    v=math.floor(tonumber(v) or a)
+    return math.max(a,math.min(b,v))
+end
+local function mk(y,m,d,h) return os.time{year=y,month=m,day=d,hour=h,min=0,sec=0} end
+-- Настройки
+do
+    local f=io.open(cfgPath,'r')
+    if f then
+        for line in f:lines() do
+            local k,v=line:match('^(%w+)=(.-)%s*$')
+            if k=='mode' and (v=='all' or v=='window') then cfg.mode=v
+            elseif k=='from' then cfg.from=clamp(v,0,24)
+            elseif k=='to' then cfg.to=clamp(v,0,24)
+            elseif k=='days' and #v==7 then
+                for i=1,7 do cfg.days[i]=v:sub(i,i)=='1' end
+            elseif k=='reset' and (v=='day' or v=='week' or v=='month' or v=='never') then cfg.reset=v
+            elseif k=='wd' then cfg.resetWd=clamp(v,1,7)
+            elseif k=='hour' then cfg.resetHour=clamp(v,0,23)
+            elseif k=='skins' then
+                for id in v:gmatch('%d+') do
+                    id=tonumber(id)
+                    if id and id<=65535 and not skinSet[id] and #skinList<60 then skinSet[id]=true;skinList[#skinList+1]=id end
+                end
+            end
+        end
+        f:close()
+    end
+end
+local function saveCfg()
+    local d={}
+    for i=1,7 do d[i]=cfg.days[i] and '1' or '0' end
+    local f=io.open(cfgPath,'w')
+    if not f then print('[PlayTime] Cannot save PlayTime.ini');return end
+    f:write('mode=',cfg.mode,'\nfrom=',cfg.from,'\nto=',cfg.to,'\ndays=',table.concat(d),
+        '\nreset=',cfg.reset,'\nwd=',cfg.resetWd,'\nhour=',cfg.resetHour,
+        '\nskins=',table.concat(skinList,','),'\n')
+    f:close()
+end
+-- Данные: строка «дата час секунды_в_форме секунды_без_формы»
+do
+    local limit=os.date('%Y-%m-%d',os.time()-400*86400)
+    local f=io.open(dataPath,'r')
+    if f then
+        for line in f:lines() do
+            local d,h,a,b=line:match('^(%d%d%d%d%-%d%d%-%d%d) (%d+) (%d+) (%d+)%s*$')
+            h=tonumber(h)
+            if d and d>=limit and h<=23 then
+                data[d]=data[d] or {}
+                data[d][h]={f=tonumber(a),n=tonumber(b)}
+            end
+        end
+        f:close()
+    end
+end
+local function saveData()
+    local dates={}
+    for d in pairs(data) do dates[#dates+1]=d end
+    table.sort(dates)
+    local out={}
+    for _,d in ipairs(dates) do
+        for h=0,23 do
+            local c=data[d][h]
+            if c then
+                local a,b=math.floor(c.f+.5),math.floor(c.n+.5)
+                if a>0 or b>0 then out[#out+1]=('%s %d %d %d'):format(d,h,a,b) end
+            end
+        end
+    end
+    local f=io.open(dataPath,'w')
+    if not f then print('[PlayTime] Cannot save PlayTimeData.ini');return end
+    f:write(table.concat(out,'\n'),#out>0 and '\n' or '')
+    f:close()
+end
+local function flush()
+    if cfgDirty then cfgDirty=false;saveCfg() end
+    if dataDirty then dataDirty=false;saveData() end
+end
+M.onExitScript=flush
+-- Расписание: считаем ли это время
+local function counts(t)
+    if not cfg.days[t.wday] then return false end
+    if cfg.mode=='all' or cfg.from==cfg.to then return true end
+    local h=t.hour+t.min/60
+    if cfg.from<cfg.to then return h>=cfg.from and h<cfg.to end
+    return h>=cfg.from or h<cfg.to
+end
+M.state='idle'
+local function add(t,form,dt)
+    local key=('%04d-%02d-%02d'):format(t.year,t.month,t.day)
+    local day=data[key]
+    if not day then day={};data[key]=day end
+    local c=day[t.hour]
+    if not c then c={f=0,n=0};day[t.hour]=c end
+    if form then c.f=c.f+dt else c.n=c.n+dt end
+    dataDirty=true
+end
+local registerCmd
+function M.main()
+    repeat wait(100) until isSampAvailable()
+    if registerCmd then registerCmd() end
+    local last,lastSave=os.clock(),os.clock()
+    while true do
+        wait(500)
+        local now=os.clock()
+        local dt=now-last
+        last=now
+        if dt>3 or dt<0 then dt=0 end
+        if H.prefs.playtime~=1 then
+            M.state='off'
+        elseif not sampIsLocalPlayerSpawned() or isPauseMenuActive() or isGamePaused() then
+            M.state='idle'
+        else
+            local t=os.date('*t')
+            if counts(t) then
+                local form=false
+                local ok,model=pcall(getCharModel,PLAYER_PED)
+                if ok and model and skinSet[model] then form=true end
+                add(t,form,dt)
+                M.state=form and 'form' or 'free'
+            else
+                M.state='out'
+            end
+        end
+        if now-lastSave>=60 or cfgDirty then lastSave=now;flush() end
+    end
+end
+-- Периоды
+local function periodRange(now,back)
+    if cfg.reset=='never' then return 0,math.huge end
+    local t=os.date('*t',now)
+    local h=cfg.resetHour
+    local s
+    if cfg.reset=='day' then
+        s=mk(t.year,t.month,t.day,h)
+        if s>now then s=mk(t.year,t.month,t.day-1,h) end
+    elseif cfg.reset=='week' then
+        local diff=(t.wday-cfg.resetWd)%7
+        s=mk(t.year,t.month,t.day-diff,h)
+        if s>now then s=mk(t.year,t.month,t.day-diff-7,h) end
+    else
+        s=mk(t.year,t.month,1,h)
+        if s>now then s=mk(t.year,t.month-1,1,h) end
+    end
+    local function step(ts,n)
+        local x=os.date('*t',ts)
+        if cfg.reset=='day' then return mk(x.year,x.month,x.day+n,h) end
+        if cfg.reset=='week' then return mk(x.year,x.month,x.day+7*n,h) end
+        return mk(x.year,x.month+n,1,h)
+    end
+    return step(s,-back),step(s,1-back)
+end
+local cache={}
+function M.stats(back)
+    back=back or 0
+    if cfg.reset=='never' then back=0 end
+    local c=cache[back]
+    local clock=os.clock()
+    if c and c.ver==ver and clock-c.at<5 then return c end
+    local now=os.time()
+    local s,e=periodRange(now,back)
+    local r={ver=ver,at=clock,start=s,stop=e,rows={},hours={},f=0,n=0}
+    for h=0,23 do r.hours[h]={f=0,n=0} end
+    local byDate={}
+    local function addRow(y,m,d,i)
+        local ts=mk(y,m,d+i,12)
+        local x=os.date('*t',ts)
+        local key=('%04d-%02d-%02d'):format(x.year,x.month,x.day)
+        local row={date=key,label=DAYN[x.wday]..' '..x.day,f=0,n=0}
+        r.rows[#r.rows+1]=row
+        byDate[key]=row
+    end
+    if cfg.reset=='week' or cfg.reset=='month' then
+        local x=os.date('*t',s)
+        for i=0,61 do
+            if mk(x.year,x.month,x.day+i,0)>=e then break end
+            addRow(x.year,x.month,x.day,i)
+        end
+    elseif cfg.reset=='never' then
+        local x=os.date('*t',now)
+        for i=-13,0 do addRow(x.year,x.month,x.day,i) end
+    end
+    for date,hrs in pairs(data) do
+        local y,m,d=date:match('^(%d+)%-(%d+)%-(%d+)$')
+        y,m,d=tonumber(y),tonumber(m),tonumber(d)
+        for h,cell in pairs(hrs) do
+            local ts=mk(y,m,d,h)
+            if ts>=s and ts<e then
+                r.f=r.f+cell.f;r.n=r.n+cell.n
+                r.hours[h].f=r.hours[h].f+cell.f
+                r.hours[h].n=r.hours[h].n+cell.n
+                local row=byDate[date]
+                if row then row.f=row.f+cell.f;row.n=row.n+cell.n end
+            end
+        end
+    end
+    r.bestRow,r.bestHour=nil,nil
+    for _,row in ipairs(r.rows) do
+        if row.f+row.n>0 and (not r.bestRow or row.f+row.n>r.bestRow.f+r.bestRow.n) then r.bestRow=row end
+    end
+    for h=0,23 do
+        local v=r.hours[h].f+r.hours[h].n
+        if v>0 and (not r.bestHour or v>r.hours[r.bestHour].f+r.hours[r.bestHour].n) then r.bestHour=h end
+    end
+    cache[back]=r
+    return r
+end
+function M.fmt(sec)
+    sec=math.floor((sec or 0)+.5)
+    local h,m=math.floor(sec/3600),math.floor(sec%3600/60)
+    if h>0 then return ('%d ч %02d мин'):format(h,m) end
+    return ('%d мин'):format(m)
+end
+-- Настройки из меню
+function M.cfg() return cfg end
+function M.set(k,v)
+    if k=='mode' then if v~='all' and v~='window' then return end;cfg.mode=v
+    elseif k=='from' then cfg.from=clamp(v,0,24)
+    elseif k=='to' then cfg.to=clamp(v,0,24)
+    elseif k=='reset' then
+        if v~='day' and v~='week' and v~='month' and v~='never' then return end
+        cfg.reset=v
+    elseif k=='resetWd' then cfg.resetWd=clamp(v,1,7)
+    elseif k=='resetHour' then cfg.resetHour=clamp(v,0,23)
+    else return end
+    ver=ver+1;cfgDirty=true
+end
+function M.setDay(wd,on)
+    if wd>=1 and wd<=7 then cfg.days[wd]=on and true or false;ver=ver+1;cfgDirty=true end
+end
+function M.skins() return skinList end
+function M.currentSkin()
+    local ok,model=pcall(getCharModel,PLAYER_PED)
+    if ok and model and model>=0 then return model end
+end
+function M.addSkin()
+    local id=M.currentSkin()
+    if not id then return false,'Не удалось узнать скин' end
+    if skinSet[id] then return false,'Скин '..id..' уже в списке формы' end
+    if #skinList>=60 then return false,'Слишком много скинов' end
+    skinSet[id]=true;skinList[#skinList+1]=id
+    ver=ver+1;cfgDirty=true
+    return true,'Скин '..id..' теперь считается формой'
+end
+function M.removeSkin(id)
+    for i,v in ipairs(skinList) do
+        if v==id then table.remove(skinList,i);skinSet[id]=nil;ver=ver+1;cfgDirty=true;return true end
+    end
+end
+function M.clearSkins()
+    skinList,skinSet={},{}
+    ver=ver+1;cfgDirty=true
+end
+-- Стереть данные текущего периода
+function M.wipe()
+    local s,e=periodRange(os.time(),0)
+    for date,hrs in pairs(data) do
+        local y,m,d=date:match('^(%d+)%-(%d+)%-(%d+)$')
+        y,m,d=tonumber(y),tonumber(m),tonumber(d)
+        for h in pairs(hrs) do
+            local ts=mk(y,m,d,h)
+            if ts>=s and ts<e then hrs[h]=nil end
+        end
+    end
+    ver=ver+1;dataDirty=true
+    flush()
+end
+M.enabled=function() return H.prefs.playtime==1 end
+M.toggle=function() H.put('playtime',not M.enabled()) end
+local function say(s)
+    local ok,r=pcall(function() return enc.UTF8:decode(s,'CP1251') end)
+    sampAddChatMessage(ok and r or s,0x76E1CF)
+end
+registerCmd=function() register('hplay',function()
+    local key=os.date('%Y-%m-%d')
+    local f,n=0,0
+    for _,c in pairs(data[key] or {}) do f=f+c.f;n=n+c.n end
+    local r=M.stats(0)
+    say(('[Helpa] Сегодня: в форме %s, без формы %s'):format(M.fmt(f),M.fmt(n)))
+    say(('[Helpa] За период: в форме %s, без формы %s, всего %s'):format(M.fmt(r.f),M.fmt(r.n),M.fmt(r.f+r.n)))
+end) end
+end)
 
 -- PhoneFilter
 H.include('PhoneFilter',function(M,sampRegisterChatCommand)
@@ -4966,7 +5394,7 @@ local function startMusic()
         if analysis then return end
     end
     if track.custom and track.failed then return end
-    local id=openStream(path,4)
+    local id=openStream(path,track.custom and 0 or 4)
     if id==0 then error('audio open '..tostring(audio.BASS_ErrorGetCode())) end
     stream=id
     if state then state.meter=nil end
@@ -4982,13 +5410,26 @@ end
 -- ===================== Своя музыка: файл или YouTube, автоопределение ударов =====================
 local shake=ui.new.int(25)
 local club,clubPower,clubFlash=false,ui.new.int(70),ui.new.bool(true)
-local CL={style=1,speed=ui.new.int(100),ball=ui.new.bool(true),fog=ui.new.bool(true),
+local CL={style=13,speed=ui.new.int(100),ball=ui.new.bool(true),fog=ui.new.bool(true),
     lasers=ui.new.int(1),laserN=ui.new.int(14),laserPow=ui.new.int(100),
     pw=0,ph=0,
-    hue=ui.new.int(280),flashPow=ui.new.int(60),flashEvery=ui.new.int(2),flashMode=0,flashHue=ui.new.int(200)}
+    hue=ui.new.int(280),flashPow=ui.new.int(60),flashEvery=ui.new.int(2),flashMode=1,flashHue=ui.new.int(200),flashCol=ui.new.float[3](1,1,1),lightCol=ui.new.float[3](.6,.2,1),lh=.75,ls=1}
+local function lightHue()
+    local r,g,b=CL.lightCol[0],CL.lightCol[1],CL.lightCol[2]
+    local mx,mn=math.max(r,g,b),math.min(r,g,b)
+    local d=mx-mn
+    local h=0
+    if d>0 then
+        if mx==r then h=((g-b)/d)%6 elseif mx==g then h=(b-r)/d+2 else h=(r-g)/d+4 end
+        h=h/6
+    end
+    CL.lh=h%1
+    CL.ls=mx>0 and d/mx or 0
+end
+lightHue()
 local CLUB_STYLES={'Радуга (скачет по ударам)','Перелив (плавно меняется)','Красный','Оранжевый','Жёлтый','Зелёный','Бирюзовый','Синий','Фиолетовый','Розовый','Белый','Красный + синий','Свой цвет'}
 local CLUB_BASE={0,0,0,.07,.15,.33,.5,.6,.78,.9}
-local FLASH_MODES={'как свет','белый','свой цвет'}
+local FLASH_MODES={'как свет','свой цвет'}
 local delay=ui.new.int(0)
 local legacyDelay=0
 local srcBuf=ui.new.char[8192]()
@@ -5046,7 +5487,7 @@ local extraMusicLines={}
 saveMusicConfig=function()
     local f=io.open(musicCfg,'w')
     if not f then return end
-    f:write('shake='..shake[0]..'\ndelay='..legacyDelay..'\nbassdelay='..delay[0]..'\nplain='..(classic and '1' or '0')..'\norder='..order..'\nclub='..(club and '1' or '0')..'\nclubpower='..clubPower[0]..'\nclubflash='..(clubFlash[0] and '1' or '0')..'\nclubstyle='..CL.style..'\nclubspeed='..CL.speed[0]..'\nclubball='..(CL.ball[0] and '1' or '0')..'\nclubfog='..(CL.fog[0] and '1' or '0')..'\npanelw='..CL.pw..'\npanelh='..CL.ph..'\nclubhue='..CL.hue[0]..'\nclubflashpow='..CL.flashPow[0]..'\nclubflashevery='..CL.flashEvery[0]..'\nclubflashmode='..CL.flashMode..'\nclubflashhue='..CL.flashHue[0]..'\nclublasers='..CL.lasers[0]..'\nclublaserline='..CL.laserN[0]..'\nclublaserpow='..CL.laserPow[0]..'\nsrc='..cleanText(savedSource)..'\n')
+    f:write('shake='..shake[0]..'\ndelay='..legacyDelay..'\nbassdelay='..delay[0]..'\nplain='..(classic and '1' or '0')..'\norder='..order..'\nclub='..(club and '1' or '0')..'\nclubpower='..clubPower[0]..'\nclubflash='..(clubFlash[0] and '1' or '0')..'\nclubstyle='..CL.style..'\nclubspeed='..CL.speed[0]..'\nclubball='..(CL.ball[0] and '1' or '0')..'\nclubfog='..(CL.fog[0] and '1' or '0')..'\npanelw='..CL.pw..'\npanelh='..CL.ph..'\nclublightcol='..math.floor(CL.lightCol[0]*255+.5)..','..math.floor(CL.lightCol[1]*255+.5)..','..math.floor(CL.lightCol[2]*255+.5)..'\nclubflashpow='..CL.flashPow[0]..'\nclubflashevery='..CL.flashEvery[0]..'\nclubflashmode='..CL.flashMode..'\nclubflashcol='..math.floor(CL.flashCol[0]*255+.5)..','..math.floor(CL.flashCol[1]*255+.5)..','..math.floor(CL.flashCol[2]*255+.5)..'\nclublasers='..CL.lasers[0]..'\nclublaserline='..CL.laserN[0]..'\nclublaserpow='..CL.laserPow[0]..'\nsrc='..cleanText(savedSource)..'\n')
     for _,line in ipairs(extraMusicLines) do f:write(line,'\n') end
     for _,item in ipairs(library) do
         f:write('item='..cleanText(item.src)..'\t'..cleanText(item.title)..'\n')
@@ -5074,7 +5515,7 @@ loadMusicConfig=function()
         elseif key=='clubflash' then clubFlash[0]=val~='0'
         elseif key=='clubstyle' then
             local n=tonumber(val)
-            if n and CLUB_STYLES[n] then CL.style=math.floor(n) end
+            CL.style=13
         elseif key=='clubspeed' then
             local n=tonumber(val)
             if n and n>=30 and n<=250 then CL.speed[0]=math.floor(n) end
@@ -5086,6 +5527,12 @@ loadMusicConfig=function()
         elseif key=='panelh' then
             local n=tonumber(val)
             if n and n>=200 and n<=4000 then CL.ph=math.floor(n) end
+        elseif key=='clublightcol' then
+            local r,g,b=val:match('^(%d+),(%d+),(%d+)$')
+            if r then
+                CL.lightCol[0],CL.lightCol[1],CL.lightCol[2]=math.min(255,tonumber(r))/255,math.min(255,tonumber(g))/255,math.min(255,tonumber(b))/255
+                lightHue()
+            end
         elseif key=='clubhue' then
             local n=tonumber(val)
             if n and n>=0 and n<=360 then CL.hue[0]=math.floor(n) end
@@ -5097,10 +5544,12 @@ loadMusicConfig=function()
             if n and n>=1 and n<=8 then CL.flashEvery[0]=math.floor(n) end
         elseif key=='clubflashmode' then
             local n=tonumber(val)
-            if n and FLASH_MODES[n+1] then CL.flashMode=math.floor(n) end
-        elseif key=='clubflashhue' then
-            local n=tonumber(val)
-            if n and n>=0 and n<=360 then CL.flashHue[0]=math.floor(n) end
+            if n then CL.flashMode=1 end
+        elseif key=='clubflashcol' then
+            local r,g,b=val:match('^(%d+),(%d+),(%d+)$')
+            if r then
+                CL.flashCol[0],CL.flashCol[1],CL.flashCol[2]=math.min(255,tonumber(r))/255,math.min(255,tonumber(g))/255,math.min(255,tonumber(b))/255
+            end
         elseif key=='clublasers' then
             local n=tonumber(val)
             if n and n>=0 and n<=3 then CL.lasers[0]=math.floor(n) end
@@ -5772,7 +6221,7 @@ local function beat(s,t)
     if not stream then return (t-s.started)/1000 end
     if audio.BASS_ChannelIsActive(stream)==0 then
         if not s.paused and not (state and state.mute) then pcall(trackEnded,s) end
-        return
+        return s.lastPos or 0
     end
     if s.meter~=stream then
         s.meter=stream
@@ -5781,7 +6230,7 @@ local function beat(s,t)
     end
     local bytes=audio.BASS_ChannelGetPosition(stream,0)
     local pos=audio.BASS_ChannelBytes2Seconds(stream,bytes)
-    if pos>=0 and pos<86400 then return pos end
+    if pos>=0 and pos<86400 then s.lastPos=pos;return pos end
 end
 local hasClock,clockLib=pcall(require,'socket.core')
 local frameTime=hasClock and clockLib.gettime or function() return getGameTimer()*.001 end
@@ -5909,14 +6358,11 @@ function M.drawTargets(width,scale)
     for i,name in ipairs(groups) do
         if i>1 then ui.SameLine(0,gap) end
         local selected=jumpGroup==i
-        if selected then
-            ui.PushStyleColor(ui.Col.Button,C(.10,.43,.39,1))
-            ui.PushStyleColor(ui.Col.ButtonHovered,C(.12,.52,.45,1))
-            ui.PushStyleColor(ui.Col.ButtonActive,C(.09,.35,.32,1))
-        end
+        local nsel=0
+        if selected then nsel=H.skin.pushSel() end
         local w=i==1 and left or (i==2 and middle or span-left-middle)
         if ui.Button(name..'##jump_group'..i,V(w,math.floor(29*scale+.5))) then setGroup(i) end
-        if selected then ui.PopStyleColor(3) end
+        if selected then ui.PopStyleColor(nsel) end
     end
 end
 local function settings(arg)
@@ -5990,13 +6436,19 @@ end
 -- Only this window requests the mouse. The existing HUD never captures input.
 -- ===================== Перемотка и режим клуба =====================
 local seekV,seekDrag,seekReady=ui.new.int(0),false,false
+local seekLen
 local function trackTimes()
     if not stream or not audio then return end
     local ok,pos,len=pcall(function()
         return tonumber(audio.BASS_ChannelBytes2Seconds(stream,audio.BASS_ChannelGetPosition(stream,0))),
                tonumber(audio.BASS_ChannelBytes2Seconds(stream,audio.BASS_ChannelGetLength(stream,0)))
     end)
+    if ok and len and len>1 then seekLen=len end
     if ok and pos and len and len>1 and pos>=0 and pos<=len+1 then return pos,len end
+    -- Трек доиграл до конца: BASS может вернуть мусорную позицию. Остаёмся на конце, перемотка не пропадает.
+    if seekLen and seekLen>1 and audio.BASS_ChannelIsActive(stream)==0 then
+        return seekLen,seekLen
+    end
 end
 local function seekTo(sec)
     local pos,len=trackTimes()
@@ -6008,6 +6460,11 @@ local function seekTo(sec)
         seekReady=true
     end
     if audio.BASS_ChannelSetPosition(stream,audio.BASS_ChannelSeconds2Bytes(stream,sec),0)==0 then return false end
+    -- Если трек уже закончился, после перемотки продолжаем играть с новой позиции.
+    if audio.BASS_ChannelIsActive(stream)==0 and not (state and (state.paused or state.mute)) then
+        audio.BASS_ChannelPlay(stream,0)
+        endGuard=getGameTimer()+3000
+    end
     if state then state.cursor=nil;state.lastK=nil end
     return true
 end
@@ -6042,25 +6499,17 @@ local function drawSeekUI(V)
         if ui.Button('10 с >>###bounce_fwd',V(HW,26)) then seekBy(10) end
     end
 end
+local clubS={k=-1,flashAt=-9,beatAt=0,hue=.78}
 local function drawClubUI(V)
     local CW=panelW
     local HW=math.floor((CW-6)/2)
     if ui.Button((club and 'Режим клуба: ВКЛ' or 'Режим клуба')..'###bounce_club',V(CW,29)) then setClub(not club) end
     if not club then return end
     local function mark() changedAt=getGameTimer() end
-    if ui.CollapsingHeader('Цвет и общий свет') then
-        ui.TextUnformatted('Цвет света')
+    if ui.CollapsingHeader('Цвет, свет и вспышки') then
+        local cf=ui.ColorEditFlags
+        local pf=cf and ((cf.NoInputs or 0)+(cf.NoSidePreview or 0)+(cf.NoLabel or 0)) or 0
         ui.PushItemWidth(CW)
-        if ui.BeginCombo('##club_style',CLUB_STYLES[CL.style]) then
-            for i,name in ipairs(CLUB_STYLES) do
-                if ui.Selectable(name..'###club_st'..i,CL.style==i) then CL.style=i;mark() end
-            end
-            ui.EndCombo()
-        end
-        if CL.style==13 then
-            ui.TextUnformatted('Оттенок (0-360)')
-            if ui.SliderInt('##club_hue',CL.hue,0,360,'%d') then mark() end
-        end
         ui.TextUnformatted('Яркость эффектов (%)')
         if ui.SliderInt('##club_power',clubPower,10,100,'%d') then mark() end
         ui.TextUnformatted('Скорость лучей и перелива (%)')
@@ -6069,6 +6518,26 @@ local function drawClubUI(V)
         if ui.Checkbox('Блики дискошара',CL.ball) then mark() end
         ui.SameLine()
         if ui.Checkbox('Дым',CL.fog) then mark() end
+        ui.Separator()
+        ui.TextUnformatted('Цвет света')
+        if ui.ColorPicker3('##club_lightcol',CL.lightCol,pf) then
+            lightHue()
+            mark()
+        end
+        ui.Separator()
+        if ui.Checkbox('Вспышки включены',clubFlash) then mark() end
+        ui.PushItemWidth(CW)
+        ui.TextUnformatted('Яркость вспышки (%)')
+        if ui.SliderInt('##club_flashpow',CL.flashPow,0,100,'%d') then mark() end
+        ui.TextUnformatted('Вспышка на каждый N-й удар (1 = на каждый, 8 = редко)')
+        if ui.SliderInt('##club_flashevery',CL.flashEvery,1,8,'%d') then mark() end
+        ui.PopItemWidth()
+        if ui.Button('Проверить вспышку###club_flashtest',V(CW,26)) then
+            clubS.flashAt=getGameTimer()/1000
+            clubS.fstr=1
+        end
+        ui.TextUnformatted('Цвет вспышек')
+        if ui.ColorPicker3('##club_flashcol',CL.flashCol,pf) then mark() end
     end
     if ui.CollapsingHeader('Лазеры') then
         ui.TextUnformatted('Источники (0 - выкл, 1 - центр, 2 - по бокам, 3 - все)')
@@ -6079,26 +6548,6 @@ local function drawClubUI(V)
         ui.TextUnformatted('Яркость (%)')
         if ui.SliderInt('##club_laserP',CL.laserPow,10,200,'%d') then mark() end
         ui.PopItemWidth()
-    end
-    if ui.CollapsingHeader('Вспышки') then
-        if ui.Checkbox('Вспышки включены',clubFlash) then mark() end
-        ui.PushItemWidth(CW)
-        ui.TextUnformatted('Сила вспышек (%)')
-        if ui.SliderInt('##club_flashpow',CL.flashPow,0,100,'%d') then mark() end
-        ui.TextUnformatted('Как часто: каждый N-й удар (1 - часто, 8 - редко)')
-        if ui.SliderInt('##club_flashevery',CL.flashEvery,1,8,'%d') then mark() end
-        ui.PopItemWidth()
-        if ui.Button('Цвет вспышек:  '..FLASH_MODES[CL.flashMode+1]..'###club_flashmode',V(CW,26)) then
-            CL.flashMode=(CL.flashMode+1)%#FLASH_MODES
-            mark()
-        end
-        if CL.flashMode==2 then
-            ui.TextUnformatted('Оттенок вспышки (0-360)')
-            ui.PushItemWidth(CW)
-            if ui.SliderInt('##club_flashhue',CL.flashHue,0,360,'%d') then mark() end
-            ui.PopItemWidth()
-        end
-        ui.TextUnformatted('Мерцание: не включай при светочувствительности')
     end
 end
 local panel=ui.OnFrame(function()
@@ -6152,6 +6601,22 @@ end,function()
             return edited
         end
         local muted=M.isSilent()
+        if not muted then
+            ui.TextUnformatted('Ссылка на песню или файл + Enter')
+            ui.PushItemWidth(CW)
+            local itf=ui.InputTextFlags
+            if focusSource then ui.SetKeyboardFocusHere(0);focusSource=false end
+            local flagsText=((itf and itf.AutoSelectAll) or 0)+((itf and itf.EnterReturnsTrue) or 32)
+            if ui.InputText('##bounce_src',srcBuf,ffi.sizeof(srcBuf),flagsText) then
+                local value=ffi.string(srcBuf)
+                if value:find('%S') then useSource(value,false) end
+            end
+            ui.PopItemWidth()
+            if ui.Button('Вставить из буфера',V(HW,29)) then pasteFromClipboard();focusSource=true end
+            ui.SameLine()
+            if ui.Button('Очистить',V(HW,29)) then ffi.fill(srcBuf,ffi.sizeof(srcBuf)) end
+            ui.Separator()
+        end
         if ui.Button('Без музыки',V(HW,29)) then playMode(true) end
         ui.SameLine()
         if ui.Button('С музыкой',V(HW,29)) then playMode(false) end
@@ -6186,38 +6651,8 @@ end,function()
             if slider('Тряска от баса','##bounce_shake',shake,C(.95,.75,.35,1),100) then changedAt=getGameTimer() end
         end
         if not muted and stream then drawSeekUI(V) end
-        ui.Separator()
-        if ui.Button(state and 'Выключить' or 'Включить',V(HW,29)) then
-            pending=state and 'off' or 'on'
-        end
-        ui.SameLine()
-        if ui.Button('Сброс прыжка',V(HW,29)) then setPower(30,35) end
-        if ui.Button('Танцевать вместе',V(CW,29)) then
-            M.openDance()
-        end
-        drawClubUI(V)
-
         if not muted then
             ui.Separator()
-            if stream then
-                ui.PushTextWrapPos(ui.GetCursorPosX()+CW)
-                ui.TextUnformatted('Звук  ·  '..selectedOutput)
-                ui.PopTextWrapPos()
-                if ui.Button('Сменить устройство звука',V(CW,29)) then switchOutput() end
-            end
-            ui.TextUnformatted('Ссылка на песню или файл + Enter')
-            ui.PushItemWidth(CW)
-            local itf=ui.InputTextFlags
-            if focusSource then ui.SetKeyboardFocusHere(0);focusSource=false end
-            local flagsText=((itf and itf.AutoSelectAll) or 0)+((itf and itf.EnterReturnsTrue) or 32)
-            if ui.InputText('##bounce_src',srcBuf,ffi.sizeof(srcBuf),flagsText) then
-                local value=ffi.string(srcBuf)
-                if value:find('%S') then useSource(value,false) end
-            end
-            ui.PopItemWidth()
-            if ui.Button('Вставить из буфера',V(HW,29)) then pasteFromClipboard();focusSource=true end
-            ui.SameLine()
-            if ui.Button('Очистить',V(HW,29)) then ffi.fill(srcBuf,ffi.sizeof(srcBuf)) end
             if ui.Button('Порядок:  '..ORDER_NAME[order]..'###bounce_order',V(CW,26)) then
                 local k=1
                 for n,o in ipairs(ORDERS) do if o==order then k=n end end
@@ -6240,6 +6675,23 @@ end,function()
             if moveI then moveItem(moveI,moveD) end
             if removeIndex then removeItem(removeIndex) end
             ui.TextUnformatted(musicStatus())
+        end
+        ui.Separator()
+        if ui.Button(state and 'Выключить' or 'Включить',V(CW,29)) then
+            pending=state and 'off' or 'on'
+        end
+        if ui.Button('Танцевать вместе',V(CW,29)) then
+            M.openDance()
+        end
+        drawClubUI(V)
+        if not muted then
+            ui.Separator()
+            if stream then
+                ui.PushTextWrapPos(ui.GetCursorPosX()+CW)
+                ui.TextUnformatted('Звук  ·  '..selectedOutput)
+                ui.PopTextWrapPos()
+                if ui.Button('Сменить устройство звука',V(CW,29)) then switchOutput() end
+            end
         end
     end
     ui.End()
@@ -6264,14 +6716,15 @@ overlay.HideCursor=true
 overlay.LockPlayer=false
 
 -- ===================== Режим клуба: свет, лучи, вспышки в такт =====================
-local clubS={k=-1,flashAt=-9,beatAt=0,hue=.78}
 local function rgba(h,sat,v,a,raw)
     h=h%1
     if not raw then
         local st=CL.style
         if st==12 then h=(math.floor(h*8)%2==0) and 0 or .6
         elseif st==11 then sat=sat*.05
-        elseif st==13 then h=(CL.hue[0]/360+(h-.5)*.05)%1
+        elseif st==13 then
+            h=(CL.lh+(h-.5)*.05)%1
+            if CL.ls<.15 then sat=sat*.05 end
         elseif st>2 then h=(CLUB_BASE[st]+(h-.5)*.07)%1 end
     end
     local i,f=math.floor(h*6),h*6-math.floor(h*6)
@@ -6310,11 +6763,14 @@ local function clubBasic(d,size,pw,p,now)
     pw=pw*(menu[0] and .5 or 1)
     d:AddRectFilled(V(0,0),size,rgba(.74,.8,.07,(.30+.06*p)*pw))
     local age=now-clubS.flashAt
-    if clubFlash[0] and age<.075 and CL.flashPow[0]>0 then
-        local fa=.55*CL.flashPow[0]/100*pw*(1-age/.075)
+    local FD=.17
+    if clubFlash[0] and age<FD and CL.flashPow[0]>0 then
+        local env=(1-age/FD)^1.4
+        local fa=math.min(.95,CL.flashPow[0]/100*.95)*env*(.6+.4*(clubS.fstr or 1))
         local col
-        if CL.flashMode==1 then col=rgba(0,0,1,fa,true)
-        elseif CL.flashMode==2 then col=rgba(CL.flashHue[0]/360,.7,1,fa,true)
+        if CL.flashMode==1 then
+            local function c8(x) return math.floor(math.max(0,math.min(1,x))*255+.5) end
+            col=c8(fa)*16777216+c8(CL.flashCol[2])*65536+c8(CL.flashCol[1])*256+c8(CL.flashCol[0])
         else col=rgba(clubS.hue,.25,1,fa) end
         d:AddRectFilled(V(0,0),size,col)
     end
@@ -6447,7 +6903,11 @@ end,function()
         clubS.k=k
         clubS.beatAt=now
         if CL.style~=2 then clubS.hue=(clubS.hue+.09+math.random()*.07)%1 end
-        if clubFlash[0] and (str or 0)>=.5 and now-clubS.flashAt>.2 and k%CL.flashEvery[0]==0 then clubS.flashAt=now end
+        clubS.n=(clubS.n or 0)+1
+        if clubFlash[0] and now-clubS.flashAt>.12 and clubS.n%CL.flashEvery[0]==0 then
+            clubS.flashAt=now
+            clubS.fstr=math.max(.35,math.min(1,str or 1))
+        end
     end
     pw=clubBasic(d,size,pw,p or 0,now)
     if clubFancy then
@@ -6657,6 +7117,105 @@ do
         if not b.enabled or not stillOn then pending='off' end
         changedAt=getGameTimer()
     end
+    -- Загрузка звука по ссылке тем же загрузчиком (для саундпада) и воспроизведение отдельных звуков
+    local fjob
+    local function trimSrc(src)
+        src=(src or ''):gsub('%z.*','')
+        src=src:match('^%s*(.-)%s*$')
+        return (src:gsub('^"(.*)"$','%1'))
+    end
+    local function cachedPath(src)
+        if not src:lower():match('^https?://') then return fileExists(src) and src or nil end
+        local host=src:lower():match('^https?://([^/:?#]+)') or ''
+        local yt=host=='youtu.be' or host=='youtube.com' or host:match('%.youtube%.com$')
+        local id=yt and youtubeId(src)
+        local url
+        if not id then id=webId(src);url=src end
+        if not id then return nil end
+        for _,ext in ipairs({'m4a','mp3','ogg','flac','wav','aac'}) do
+            local p=musicDir..'\\track_'..id..'.'..ext
+            if fileExists(p) then return p,id,url end
+        end
+        return nil,id,url
+    end
+    local function titleOf(src,id)
+        local raw=id and readAll(musicDir..'\\title_'..id..'.txt')
+        if raw then
+            raw=raw:gsub('^\239\187\191',''):match('^[^\r\n]+')
+            if raw and raw~='' then return cleanText(raw:sub(1,80)) end
+        end
+        return defaultTitle(src)
+    end
+    function api.cached(src) return (cachedPath(trimSrc(src))) end
+    function api.fetch(src,cb)
+        src=trimSrc(src)
+        if src=='' then return false,'Пустая ссылка' end
+        if fjob or dl then return false,'busy' end
+        local isUrl=src:lower():match('^https?://')~=nil
+        if isUrl and (#src>8191 or src:find('[%c"\\]') or src:match('^.-://[^/]*@')) then return false,'Некорректная ссылка' end
+        local p,id,url=cachedPath(src)
+        if p then cb(p,titleOf(src,isUrl and id or nil));return true end
+        if not isUrl then
+            local ok,lp=pcall(function() return require('encoding').UTF8:decode(src,'CP1251') end)
+            if ok and lp and fileExists(lp) then cb(lp,defaultTitle(lp));return true end
+            return false,'Файл не найден'
+        end
+        if not id then return false,'Не понял ссылку' end
+        ensureDir()
+        local exe=Portable.root..'\\HelpaMusic.exe'
+        if url then
+            exe=Portable.webAudio
+            if not exe then return false,'Загрузчик аудио недоступен' end
+            local f=io.open(musicDir..'\\url_'..id..'.txt','wb')
+            if not f then return false,'Не удалось сохранить ссылку' end
+            f:write(url);f:close()
+            os.remove(musicDir..'\\title_'..id..'.txt')
+        end
+        os.remove(musicDir..'\\done_'..id..'.txt')
+        os.remove(musicDir..'\\status.txt')
+        os.remove(musicDir..'\\log.txt')
+        local okLaunch,launched=pcall(function()
+            pcall(ffi.cdef,'void* __stdcall ShellExecuteA(void*,const char*,const char*,const char*,const char*,int);')
+            local r=ffi.load('shell32').ShellExecuteA(nil,'open',exe,id,musicDir,0)
+            return tonumber(ffi.cast('intptr_t',r))>32
+        end)
+        if not okLaunch or not launched then return false,'Не запустился импорт аудио' end
+        fjob={id=id,cb=cb,src=src,t0=os.clock(),next=0,status='dl'}
+        return true
+    end
+    function api.fetchPoll()
+        local j=fjob
+        if not j or os.clock()<j.next then return end
+        j.next=os.clock()+.5
+        local st=readAll(musicDir..'\\status.txt')
+        if st then st=st:match('%a+');if st then j.status=st end end
+        local mark=readAll(musicDir..'\\done_'..j.id..'.txt')
+        if mark and mark:find('ok',1,true) then
+            fjob=nil
+            local ext=mark:match('^ok:([a-z0-9]+)$') or 'm4a'
+            j.cb(musicDir..'\\track_'..j.id..'.'..ext,titleOf(j.src,j.id))
+        elseif mark or (not st and os.clock()-j.t0>20) or os.clock()-j.t0>1200 then
+            fjob=nil
+            j.cb(nil,nil,'Не скачалось. Проверь ссылку и подключение')
+        end
+    end
+    function api.fetchText()
+        local j=fjob
+        if not j then return nil end
+        return (STATUS_TEXT[j.status] or 'Скачиваю')..'…  '..math.floor(os.clock()-j.t0)..' с'
+    end
+    api.snd={
+        open=function(path,loop,vol)
+            local ok,h=pcall(openStream,path,loop and 4 or 0)
+            if not ok or not h or h==0 then print('[Soundpad] open failed: '..tostring(h)) return nil end
+            audio.BASS_ChannelSetAttribute(h,2,vol)
+            audio.BASS_ChannelPlay(h,0)
+            return h
+        end,
+        free=function(h) if audio then audio.BASS_StreamFree(h) end end,
+        vol=function(h,v) if audio then audio.BASS_ChannelSetAttribute(h,2,v) end end,
+        active=function(h) return audio~=nil and audio.BASS_ChannelIsActive(h)~=0 end
+    }
     M.dance=api
     -- вне окна /bmenu: внутри него имя H занято под ui.StyleVar
     function M.openDance()
@@ -7044,6 +7603,9 @@ local pages={
  {id='PayDayReminder',title='PayDay',
   about='За 90 секунд до каждого получасового PayDay в чат выводятся твои строки. В каждой строке свой текст, всего до 100 строк. Цвет общий. Используется время компьютера.',
   help={{'/hpay','Переключить напоминание'},{'Каждый час в :28:30 и :58:30','Выводятся сохранённые строки по порядку (по умолчанию 5 раз ПОДЪЕМ ПОРА В ФОРМУ)'}}},
+ {id='PlayTime',title='Время в игре',
+  about='Считает, сколько ты отыграл в форме и без формы. Можно выбрать часы и дни, когда время идёт в зачёт, смотреть графики по дням и часам и настроить, когда график начинается заново. Используется время компьютера. Форма определяется по скину: запомни скин, в котором ты в форме.',
+  help={{'/hplay','Показать в чате время за сегодня и за период'},{'Раздел «Время в игре»','Расписание, скины формы, графики и сброс'}}},
  {id='PhoneFilter',title='Фильтр звонков',
   about='Сбрасывает звонок и сразу закрывает телефон, если собеседник пишет одну из фраз. Встроенные и свои фразы можно изменять и удалять, а для выбранных ников (исключений) фильтр не работает. После сброса телефон скрывается полностью, а повторные звонки от этого игрока сбрасываются, пока телефон даже не успевает показаться.',
   help={{'/phonefilter','Переключить фильтр'},{'/phonedebug','Показать на экране панель отладки фильтра (для поиска проблем)'}}},
@@ -7062,7 +7624,7 @@ local pages={
   help={{'/nebo','Переключить небо'},{'/nebo on   /nebo off','Включить купол или выключить эффект'},{'/nebo classic','Использовать старый режим RealSkybox'},{'/nebo status','Проверить отрисовку'}}},
  {id='DealerBounce',title='Прыжки под музыку',
   about='Выбери ровные прыжки без звука или включи музыку. Высота, сжатие и выбор персонажей или машин доступны в обоих режимах.',
-  help={{'/hdance','Позвать игрока танцевать вместе'},{'/hdance stop','Выйти из общего танца'},{'/bounce','Переключить эффект'},{'/bounce on   /bounce off','Включить или выключить'},{'/bmenu   или   /bounce menu','Открыть настройки'},{'/bounce silent','Без музыки, темп 60–210 BPM в /bmenu'},{'/bounce sound','Запустить с музыкой'},{'/bounce device','Следующее устройство звука'},{'/bounce cars','Только машины'},{'/bounce peds','Только персонажи'},{'/bounce all','Все вместе'},{'/bvol 35   или   /bounce vol 35','Громкость от 0 до 100'},{'/bounce power 30','Сила прыжка от 5 до 60'},{'/bounce status','Проверить состояние'},{'End','Выключить эффект'},{'Клавиша  \\  или  /bounce sync','Начать прыжок в момент нажатия. Нажми в такт удару музыки.'},{'/bounce sync reset','Вернуть исходный ритм трека'},{'/bmusic ссылка или путь','Своя музыка (файл или ссылка), трек сохраняется в список'},{'/bmusic 2  |  /bmusic del 2','Включить трек №2 из списка  |  удалить его'},{'/bmusic default','Вернуть стандартную музыку'},{'/bounce classic   /bounce bass','Ровные прыжки 135 BPM или прыжки под бас'},{'/bounce shake 0-100','Интенсивность тряски от баса. 0 отключает тряску'},{'/bounce delay -600..600','Сдвиг ритма в миллисекундах'}}}
+  help={{'/hdance','Позвать игрока танцевать вместе'},{'/hdance stop','Выйти из общего танца'},{'/bounce','Переключить эффект'},{'/bounce on   /bounce off','Включить или выключить'},{'/bmenu   или   /bounce menu','Открыть настройки'},{'/bounce silent','Без музыки, темп 60–210 BPM в /bmenu'},{'/bounce sound','Запустить с музыкой'},{'/bounce device','Следующее устройство звука'},{'/bounce cars','Только машины'},{'/bounce peds','Только персонажи'},{'/bounce all','Все вместе'},{'/bvol 35   или   /bounce vol 35','Громкость от 0 до 100'},{'/bounce power 30','Сила прыжка от 5 до 60'},{'/bounce status','Проверить состояние'},{'End','Выключить эффект'},{'Клавиша  \\  или  /bounce sync','Начать прыжок в момент нажатия. Нажми в такт удару музыки.'},{'/bounce sync reset','Вернуть исходный ритм трека'},{'/bmusic ссылка или путь','Своя музыка (файл или ссылка), трек сохраняется в список'},{'/bmusic 2  |  /bmusic del 2','Включить трек №2 из списка  |  удалить его'},{'/bmusic default','Вернуть стандартную музыку'},{'/bounce classic   /bounce bass','Ровные прыжки 135 BPM или прыжки под бас'},{'/bounce shake 0-100','Интенсивность тряски от баса. 0 отключает тряску'},{'/bounce delay -600..600','Сдвиг ритма в миллисекундах'}}},
 }
 local mask=H.modules.MaskTimer
 local minutes,seconds=ui.new.int(30),ui.new.int(0)
@@ -7081,6 +7643,8 @@ local X={
     pdColor=ui.new.float[3](), skyPath=ui.new.char[512](), skyConfirm=nil,
     editKind=nil, editOld=nil, nick=ui.new.char[64]()
 }
+local PT={synced=false,back=0,confirm=false,from=ui.new.int(10),to=ui.new.int(18),hour=ui.new.int(0),days={}}
+for wd=1,7 do PT.days[wd]=ui.new.bool(true) end
 local function cancelEdit()
     X.editKind,X.editOld=nil,nil
     ffi.fill(X.phrase,192)
@@ -7105,6 +7669,7 @@ local function selectPage(i)
     if page==1 then syncTime() end
     local p=pages[page]
     if p and p.id=='PayDayReminder' then syncPay()
+    elseif p and p.id=='PlayTime' then PT.synced=false;PT.confirm=false
     elseif p and p.id=='Nebo' then
         local nb=H.modules.Nebo
         if nb and nb.scan then nb.scan() end
@@ -7179,6 +7744,37 @@ do
         f:close()
     end
 end
+layout.style='arizona'
+do
+    local f=io.open(layout.path,'r')
+    if f then
+        for line in f:lines() do
+            local v=line:match('^style=(%a+)')
+            local hx=line:match('^accent=(%x%x%x%x%x%x)$')
+            if hx then
+                H.theme.apply({tonumber(hx:sub(1,2),16)/255,tonumber(hx:sub(3,4),16)/255,tonumber(hx:sub(5,6),16)/255})
+            end
+        end
+        f:close()
+    end
+end
+H.skin.az=function() return layout.style=='arizona' end
+local function saveLayout()
+    local f=io.open(layout.path,'w')
+    local acc=H.theme.acc
+    local ok=f and f:write('scale='..layout.percent..'\nstyle='..layout.style..'\n'..(acc and ('accent=%02X%02X%02X\n'):format(math.floor(acc[1]*255+.5),math.floor(acc[2]*255+.5),math.floor(acc[3]*255+.5)) or ''))
+    local done=f and f:close()
+    if not (ok and done) then print('[Helpa] Cannot save config/HelpaMenu.ini') end
+end
+local function rgba(r,g,b,a) return (a or 255)*16777216+b*65536+g*256+r end
+-- Заглавные русские буквы (string.upper их не трогает)
+local function upperRu(str)
+    str=str:gsub('[a-z]',function(c) return string.char(c:byte()-32) end)
+    str=str:gsub('\208([\176-\191])',function(c) return '\208'..string.char(c:byte()-32) end)
+    str=str:gsub('\209([\128-\143])',function(c) return '\208'..string.char(c:byte()+32) end)
+    str=str:gsub('\209\145','\208\129')
+    return str
+end
 local function px(n) return math.floor(n*layout.zoom+.5) end
 local function panelFont(mult)
     -- Account for versions of ImGui that inherit the parent window's scale.
@@ -7190,19 +7786,25 @@ local function setZoom(n)
     n=math.min(160,math.max(80,n))
     if n==layout.percent then return end
     layout.percent=n
-    local f=io.open(layout.path,'w')
-    local ok=f and f:write('scale='..n..'\n')
-    local done=f and f:close()
-    if not (ok and done) then print('[Helpa] Cannot save config/HelpaMenu.ini') end
+    saveLayout()
 end
 local function button(title,width,primary)
+    local az=layout.style=='arizona'
     if primary then
-        ui.PushStyleColor(ui.Col.Button,C(.10,.41,.38,1))
-        ui.PushStyleColor(ui.Col.ButtonHovered,C(.12,.52,.45,1))
-        ui.PushStyleColor(ui.Col.ButtonActive,C(.09,.35,.32,1))
+        if az then
+            local P=H.theme.p
+            ui.PushStyleColor(ui.Col.Button,P.acc)
+            ui.PushStyleColor(ui.Col.ButtonHovered,P.accH)
+            ui.PushStyleColor(ui.Col.ButtonActive,P.accA)
+            ui.PushStyleColor(ui.Col.Text,P.onAcc)
+        else
+            ui.PushStyleColor(ui.Col.Button,C(.10,.41,.38,1))
+            ui.PushStyleColor(ui.Col.ButtonHovered,C(.12,.52,.45,1))
+            ui.PushStyleColor(ui.Col.ButtonActive,C(.09,.35,.32,1))
+        end
     end
     local hit=ui.Button(title,V(width or -1,px(29)))
-    if primary then ui.PopStyleColor(3) end
+    if primary then ui.PopStyleColor(az and 4 or 3) end
     return hit
 end
 local function heading(s)
@@ -7993,6 +8595,134 @@ local function details(p,m)
         if button('Вернуть по умолчанию',-1) then
             later(m,function() m.reset();syncPay();note('Возвращён исходный текст') end)
         end
+    elseif id=='PlayTime' then
+        local cfg=m.cfg()
+        if not PT.synced then
+            PT.synced=true
+            PT.from[0],PT.to[0],PT.hour[0]=cfg.from,cfg.to,cfg.resetHour
+            for wd=1,7 do PT.days[wd][0]=cfg.days[wd] end
+        end
+        local function seg(items,cur,pick,tag)
+            local w=math.floor((ui.GetContentRegionAvail().x-px(6)*(#items-1))/#items)
+            for i,it in ipairs(items) do
+                if i>1 then ui.SameLine(0,px(6)) end
+                local active=cur==it[1]
+                if button(it[2]..'##'..tag..tostring(it[1]),w,active) then pick(it[1]) end
+            end
+        end
+        local STATE={form='Сейчас считается: в форме',free='Сейчас считается: без формы',
+            out='Сейчас вне расписания, время не идёт',idle='Не считается: ты не в игре или игра на паузе',
+            off='Подсчёт выключен'}
+        text(STATE[m.state] or STATE.idle,(m.state=='form' or m.state=='free') and accent or muted,true)
+        ui.Spacing();ui.Separator()
+        text('КОГДА СЧИТАТЬ',muted)
+        seg({{'all','Всё время'},{'window','По расписанию'}},cfg.mode,function(v) m.set('mode',v) end,'ptmode')
+        if cfg.mode=='window' then
+            ui.PushItemWidth(-1)
+            if ui.SliderInt('##ptfrom',PT.from,0,24,'С  %d:00') then m.set('from',PT.from[0]) end
+            if ui.SliderInt('##ptto',PT.to,0,24,'До  %d:00') then m.set('to',PT.to[0]) end
+            ui.PopItemWidth()
+            text(cfg.from==cfg.to and 'Начало и конец совпадают: считается весь день.' or
+                (cfg.from>cfg.to and 'Окно через полночь, например с 22 до 6.' or 'Например с 10 до 18.'),muted,true)
+        end
+        text('Дни недели',muted)
+        local order={2,3,4,5,6,7,1}
+        for i,wd in ipairs(order) do
+            if i>1 then ui.SameLine(0,px(6)) end
+            if ui.Checkbox(m.dayNames[wd]..'##ptd'..wd,PT.days[wd]) then m.setDay(wd,PT.days[wd][0]) end
+        end
+        ui.Spacing();ui.Separator()
+        text('ФОРМА',muted)
+        local list=m.skins()
+        if #list==0 then
+            text('Скины формы не выбраны, поэтому всё время идёт как «без формы». Надень форму и нажми кнопку ниже.',warn,true)
+        else
+            text('Скины формы:',accent)
+            for i,id in ipairs(list) do
+                if i>1 then ui.SameLine(0,px(6)) end
+                if ui.SmallButton(tostring(id)..'  x##ptskin'..id) then m.removeSkin(id);break end
+            end
+            text('Нажми на номер скина, чтобы убрать его из формы.',muted,true)
+        end
+        local cur=m.currentSkin()
+        if button('Запомнить текущий скин как форму'..(cur and ('  ('..cur..')') or '')..'###ptaddskin',-1,true) then
+            later(m,function() local ok,msg=m.addSkin();note(msg) end)
+        end
+        if #list>0 and button('Очистить список формы###ptclr',-1) then m.clearSkins() end
+        ui.Spacing();ui.Separator()
+        text('КОГДА СБРАСЫВАТЬ ГРАФИК',muted)
+        seg({{'day','День'},{'week','Неделя'},{'month','Месяц'},{'never','Никогда'}},cfg.reset,function(v) m.set('reset',v) end,'ptreset')
+        if cfg.reset=='week' then
+            text('День начала недели',muted)
+            local o2={}
+            for _,wd in ipairs(order) do o2[#o2+1]={wd,m.dayNames[wd]} end
+            seg(o2,cfg.resetWd,function(v) m.set('resetWd',v) end,'ptwd')
+        end
+        if cfg.reset~='never' then
+            ui.PushItemWidth(-1)
+            if ui.SliderInt('##pthour',PT.hour,0,23,'Новый период начинается в  %d:00') then m.set('resetHour',PT.hour[0]) end
+            ui.PopItemWidth()
+            seg({{0,'Этот период'},{1,'Прошлый период'}},PT.back,function(v) PT.back=v end,'ptback')
+        else PT.back=0 end
+        local r=m.stats(PT.back)
+        local function whenText(ts) return os.date('%d.%m %H:%M',ts) end
+        if cfg.reset~='never' then
+            text(('Период: %s  -  %s'):format(whenText(r.start),whenText(r.stop-60)),muted,true)
+        else
+            text('График за последние 14 дней, всё время учитывается в итоге.',muted,true)
+        end
+        if PT.confirm then
+            actions(m,'Да, стереть период',function() m.wipe();PT.confirm=false;note('Данные периода стёрты') end,
+                'Отмена',function() PT.confirm=false end)
+        elseif button('Сбросить данные периода сейчас###ptwipe',-1) then PT.confirm=true end
+        ui.Spacing();ui.Separator()
+        text('ИТОГО',muted)
+        text('В форме:      '..m.fmt(r.f),accent)
+        text('Без формы:   '..m.fmt(r.n),warn)
+        text('Всего:           '..m.fmt(r.f+r.n),bright)
+        if r.bestRow then text(('Больше всего: %s  (%s)'):format(r.bestRow.label,m.fmt(r.bestRow.f+r.bestRow.n)),muted,true) end
+        if r.bestHour then
+            local c=r.hours[r.bestHour]
+            text(('Самый активный час: %d:00  (%s)'):format(r.bestHour,m.fmt(c.f+c.n)),muted,true)
+        end
+        local COL_F,COL_N,COL_BG,COL_TX=0xFFD0EA70,0xFF6BB3FF,0x30808080,0xFFD1BBA9
+        local function bars(items,labelEvery,tag)
+            local w=ui.GetContentRegionAvail().x
+            local h=px(90)
+            local top=0
+            for _,it in ipairs(items) do top=math.max(top,it.f+it.n) end
+            local p=ui.GetCursorScreenPos()
+            local dl=ui.GetWindowDrawList()
+            ui.Dummy(V(w,h+px(18)))
+            dl:AddRectFilled(p,V(p.x+w,p.y+h),COL_BG,px(4))
+            local bw=w/#items
+            for i,it in ipairs(items) do
+                local x=p.x+(i-1)*bw
+                local y2=p.y+h
+                if top>0 then
+                    local fh=math.floor(it.f/top*(h-px(4)))
+                    local nh=math.floor(it.n/top*(h-px(4)))
+                    if fh>0 then dl:AddRectFilled(V(x+1,y2-fh),V(x+bw-1,y2),COL_F) end
+                    if nh>0 then dl:AddRectFilled(V(x+1,y2-fh-nh),V(x+bw-1,y2-fh),COL_N) end
+                end
+                if (i-1)%labelEvery==0 then dl:AddText(V(x,y2+px(2)),COL_TX,it.label) end
+                if ui.IsMouseHoveringRect(V(x,p.y),V(x+bw,y2)) then
+                    ui.SetTooltip(('%s\nВ форме: %s\nБез формы: %s'):format(it.label,m.fmt(it.f),m.fmt(it.n)))
+                end
+            end
+        end
+        ui.Spacing();ui.Separator()
+        if #r.rows>0 then
+            text('ПО ДНЯМ',muted)
+            local every=#r.rows>14 and 3 or 1
+            bars(r.rows,every,'pd')
+            ui.Spacing()
+        end
+        text('ПО ЧАСАМ СУТОК',muted)
+        local hs={}
+        for h=0,23 do hs[h+1]={label=tostring(h),f=r.hours[h].f,n=r.hours[h].n} end
+        bars(hs,3,'ph')
+        text('Бирюзовый: в форме.  Оранжевый: без формы.  Наведи мышь на столбик, чтобы увидеть время.',muted,true)
     elseif id=='DealerBounce' then
         if Portable.audioRepair then text('Повреждены файлы музыки. Верни полную Helpa.lua из Share. Без звука можно играть уже сейчас.',warn,true) end
         local mute=m.isSilent()
@@ -8004,8 +8734,7 @@ local function details(p,m)
         ui.Spacing()
         if button('Настроить прыжки и звук',-1,true) then ask(m,'bmenu','',true) end
         text('Для некоторых сайтов загрузится yt-dlp. Нужна публичная аудиодорожка без защиты. Встроенный трек и MP3 работают без интернета.',muted,true)
-        text('В настройках можно выбрать ровные прыжки или прыжки под бас. Для ручной подстройки нажми «В такт» или клавишу \\ на ударе музыки.',muted,true)
-        actions(m,'В такт',function() m.sync(false) end,'Сброс ритма',function() m.sync(true) end)
+        text('В настройках можно выбрать ровные прыжки или прыжки под бас, порядок треков и режим клуба.',muted,true)
     elseif id=='Nebo' then
         text(m.mode(),accent)
         actions(m,'Звёздный купол',function() ask(m,'nebo','on',true) end,
@@ -8103,13 +8832,193 @@ local function helpRows(rows)
         text(pair[2],muted,true)
     end
 end
+-- Свой порядок разделов, названия и избранное: config\HelpaLayout.ini
+local NavL={gorder={},items={},fav={},hidden={},showHidden=false,titles={},gnames={},hy={},edit=false,rename=nil,grab=nil,hold=nil,
+    buf=ffi.new('char[96]'),loaded=false}
+NavL.path=getWorkingDirectory()..'\\config\\HelpaLayout.ini'
+local function titleOf(p)
+    return NavL.titles[p.id] or p.title
+end
+local function groupOf(name)
+    return NavL.gnames[name] or name
+end
+local function navSave()
+    local f=io.open(NavL.path,'wb')
+    if not f then return end
+    f:write('gorder=',table.concat(NavL.gorder,'|'),'\n')
+    for _,g in ipairs(NavL.gorder) do
+        f:write('items.',g,'=',table.concat(NavL.items[g] or {},','),'\n')
+    end
+    local fav={}
+    for id in pairs(NavL.fav) do fav[#fav+1]=id end
+    table.sort(fav)
+    f:write('fav=',table.concat(fav,','),'\n')
+    local hid={}
+    for id in pairs(NavL.hidden) do hid[#hid+1]=id end
+    table.sort(hid)
+    f:write('hidden=',table.concat(hid,','),'\n')
+    for id,t in pairs(NavL.titles) do f:write('title.',id,'=',t,'\n') end
+    for g,t in pairs(NavL.gnames) do f:write('gname.',g,'=',t,'\n') end
+    f:close()
+end
+local function navLoad()
+    if NavL.loaded then return end
+    NavL.loaded=true
+    NavL.gorder,NavL.items,NavL.fav,NavL.titles,NavL.gnames={},{},{},{},{}
+    NavL.hidden={}
+    -- исходные группы и страницы
+    local defGroups,defItems,groupOfId={},{},{}
+    local g
+    for _,p in ipairs(pages) do
+        g=p.group or g or 'РАЗДЕЛ'
+        if not defItems[g] then defItems[g]={};defGroups[#defGroups+1]=g end
+        defItems[g][#defItems[g]+1]=p.id
+        groupOfId[p.id]=g
+    end
+    local savedOrder,savedItems,savedFav,savedHidden={},{},{},{}
+    local f=io.open(NavL.path,'rb')
+    if f then
+        for line in f:lines() do
+            line=line:gsub('\r','')
+            local k,v=line:match('^([^=]+)=(.*)$')
+            if k=='gorder' then
+                for name in v:gmatch('[^|]+') do savedOrder[#savedOrder+1]=name end
+            elseif k=='fav' then
+                for id in v:gmatch('[^,]+') do savedFav[id]=true end
+            elseif k=='hidden' then
+                for id in v:gmatch('[^,]+') do savedHidden[id]=true end
+            elseif k and k:sub(1,6)=='items.' then
+                local list={}
+                for id in v:gmatch('[^,]+') do list[#list+1]=id end
+                savedItems[k:sub(7)]=list
+            elseif k and k:sub(1,6)=='title.' then
+                if v~='' and #v<=60 then NavL.titles[k:sub(7)]=v end
+            elseif k and k:sub(1,6)=='gname.' then
+                if v~='' and #v<=40 then NavL.gnames[k:sub(7)]=v end
+            end
+        end
+        f:close()
+    end
+    local seenG={}
+    for _,name in ipairs(savedOrder) do
+        if defItems[name] and not seenG[name] then seenG[name]=true;NavL.gorder[#NavL.gorder+1]=name end
+    end
+    for _,name in ipairs(defGroups) do
+        if not seenG[name] then NavL.gorder[#NavL.gorder+1]=name end
+    end
+    for _,name in ipairs(NavL.gorder) do
+        local list,seen={},{}
+        for _,id in ipairs(savedItems[name] or {}) do
+            if groupOfId[id]==name and not seen[id] then seen[id]=true;list[#list+1]=id end
+        end
+        for _,id in ipairs(defItems[name]) do
+            if not seen[id] then list[#list+1]=id end
+        end
+        NavL.items[name]=list
+    end
+    for id in pairs(savedFav) do
+        if groupOfId[id] then NavL.fav[id]=true end
+    end
+    for id in pairs(savedHidden) do
+        if groupOfId[id] then NavL.hidden[id]=true end
+    end
+end
+local function navFav(g,id)
+    local list=NavL.items[g]
+    for i,x in ipairs(list) do
+        if x==id then table.remove(list,i);break end
+    end
+    if NavL.fav[id] then
+        NavL.fav[id]=nil
+        local at=1
+        for i,x in ipairs(list) do if NavL.fav[x] then at=i+1 end end
+        table.insert(list,at,id)
+    else
+        NavL.fav[id]=true
+        table.insert(list,1,id)
+    end
+    navSave()
+end
+local function navEye(key,color,width)
+    local pos=ui.GetCursorScreenPos()
+    local clicked=ui.InvisibleButton('##eye'..key,V(width,px(24)))
+    local hot=ui.IsItemHovered()
+    local cx,cy=pos.x+width*.5,pos.y+px(12)
+    local W,Hh=px(7.5),px(4.6)
+    local dl=ui.GetWindowDrawList()
+    local col=color
+    local prevU,prevL
+    for k=0,12 do
+        local t=-1+k/6
+        local dx=t*W
+        local dy=Hh*(1-t*t)
+        local u,l=V(cx+dx,cy-dy),V(cx+dx,cy+dy)
+        if prevU then
+            dl:AddLine(prevU,u,col,1.3)
+            dl:AddLine(prevL,l,col,1.3)
+        end
+        prevU,prevL=u,l
+    end
+    dl:AddCircleFilled(V(cx,cy),px(2.4),col,12)
+    if hot then
+        dl:AddLine(V(cx-W,cy+Hh+px(1)),V(cx+W,cy-Hh-px(1)),0xFF5588FF,1.4)
+        ui.SetTooltip('Скрыть пункт (вернуть: кнопка «Скрытое» сверху)')
+    end
+    return clicked
+end
+local function navStar(key,on,width)
+    local pos=ui.GetCursorScreenPos()
+    local clicked=ui.InvisibleButton('##star'..key,V(width,px(24)))
+    local hot=ui.IsItemHovered()
+    local cx,cy=pos.x+width*.5,pos.y+px(12)
+    local R,r=px(7.5),px(3.2)
+    local pts={}
+    for k=0,9 do
+        local a=-math.pi/2+k*math.pi/5
+        local rad=(k%2==0) and R or r
+        pts[k+1]=V(cx+math.cos(a)*rad,cy+math.sin(a)*rad)
+    end
+    local dl=ui.GetWindowDrawList()
+    local col=on and 0xFF37C8FF or (hot and 0xFFB8A894 or 0xFF746353)
+    if on then
+        local c=V(cx,cy)
+        for k=1,10 do dl:AddTriangleFilled(c,pts[k],pts[k%10+1],col) end
+    end
+    for k=1,10 do dl:AddLine(pts[k],pts[k%10+1],col,1.3) end
+    if hot then ui.SetTooltip(on and 'Убрать из избранного' or 'В избранное: поднять наверх раздела') end
+    return clicked
+end
+local function hiddenView()
+    heading('Скрытое')
+    local any=false
+    local idx={}
+    for i,p in ipairs(pages) do idx[p.id]=i end
+    for _,g in ipairs(NavL.gorder) do
+        for _,id in ipairs(NavL.items[g]) do
+            if NavL.hidden[id] and idx[id] then
+                any=true
+                local p=pages[idx[id]]
+                ui.AlignTextToFramePadding()
+                text(titleOf(p),bright)
+                ui.SameLine(math.max(px(220),ui.GetWindowWidth()-px(150)))
+                if button('Показать##unhide'..id,px(120)) then
+                    NavL.hidden[id]=nil
+                    navSave()
+                end
+            end
+        end
+    end
+    if not any then
+        text('Здесь пока пусто. Нажми на глаз возле пункта в списке слева, чтобы скрыть его. Закрыть меню можно клавишей Esc.',muted,true)
+    end
+end
 local function reference()
     heading('Все команды')
     if button(H.updateLabel()..'###helpa_check',-1) then H.checkUpdates() end
     helpRows({{'/helpa','Открыть или закрыть меню'},{'/helpa mask','Настроить таймер маски'},{'/helpa help   или   /helpa commands','Открыть эту памятку'},{'Esc','Закрыть меню'}})
     for _,p in ipairs(pages) do
         ui.Spacing();ui.Separator()
-        text(p.title,bright)
+        text(titleOf(p),bright)
         helpRows(p.help)
         local m=H.modules[p.id]
         if m.reference then m.reference() end
@@ -8117,7 +9026,7 @@ local function reference()
 end
 local function section(p)
     local m=H.modules[p.id]
-    heading(p.title)
+    heading(titleOf(p))
     if m.failed or not m.enabled then text('Модуль недоступен. Проверь moonloader.log',warn,true);return end
     if p.id=='SkyTools' then
         local have=m.enabled()
@@ -8153,24 +9062,191 @@ local function section(p)
     details(p,m)
     if unsaved then text('Не удалось записать Helpa.ini',warn,true)
     elseif p.id~='PhoneFilter' and feedback~='' and getGameTimer()<untilTime then text(feedback,accent,true) end
-    if m.error then text('Проверь журнал MoonLoader для '..p.title,warn,true) end
+    if m.error then text('Проверь журнал MoonLoader для '..titleOf(p),warn,true) end
     ui.Spacing();ui.Separator()
     text('КОМАНДЫ И КЛАВИШИ',muted)
     helpRows(p.help)
 end
+local AZ_ROW,AZ_HOV,AZ_SEL,AZ_BORD,AZ_GOLD
+H.theme.hook=function()
+    local i=H.theme.p.i
+    AZ_ROW,AZ_HOV,AZ_SEL,AZ_BORD,AZ_GOLD=i.row,i.hov,i.sel,i.bord,i.gold
+end
+H.theme.hook()
 local function sidebar()
-    if button('Все команды',-1,page==0) then selectPage(0) end
+    navLoad()
+    if button('Все команды',-1,page==0 and not NavL.showHidden) then selectPage(0);NavL.showHidden=false end
     local upd=H.updateLabel()
     if button(upd..'###helpa_check_nav',-1,upd:find('^Обновить до')~=nil) then H.checkUpdates() end
     if ui.IsItemHovered() then ui.SetTooltip('Проверить и установить обновление Helpa') end
-    for i,p in ipairs(pages) do
-        if p.group then ui.Spacing();text(p.group,muted) end
-        local m=H.modules[p.id]
-        local enabled=m.enabled and m.enabled()
-        local pos=ui.GetCursorScreenPos()
-        if ui.Selectable('     '..p.title..'##nav'..i,page==i,0,V(0,px(24))) then selectPage(i) end
-        local ink=m.failed and 0xFF5588FF or (enabled and 0xFFD0EA70 or 0xFF746353)
-        ui.GetWindowDrawList():AddCircleFilled(V(pos.x+px(6),pos.y+px(8)),3.2*layout.zoom,ink,12)
+    if button(NavL.edit and 'Готово' or 'Изменить разделы',-1,NavL.edit) then
+        NavL.edit=not NavL.edit
+        NavL.rename=nil
+    end
+    if layout.style=='arizona' and button('Цвет интерфейса',-1) then H.theme.openPicker() end
+    if NavL.grab and not ui.IsMouseDown(0) then
+        NavL.grab,NavL.hold=nil,nil
+        navSave()
+    end
+    local idx={}
+    for i,p in ipairs(pages) do idx[p.id]=i end
+    local moveGroup,moveDir,moveItem,moveItemDir
+    local starW=px(24)
+    local eyeW=px(22)
+    local hideId
+    for gi,gname in ipairs(NavL.gorder) do
+      local visible=0
+      for _,id in ipairs(NavL.items[gname]) do if not NavL.hidden[id] then visible=visible+1 end end
+      if visible>0 or NavL.edit then
+        ui.Spacing()
+        local gw=NavL.edit and math.max(px(40),ui.GetContentRegionAvail().x-px(86)) or 0
+        NavL.hy[gname]=ui.GetCursorScreenPos().y
+        ui.PushStyleColor(ui.Col.Text,muted)
+        ui.Selectable(groupOf(gname)..'##grp'..gi,NavL.grab==gname,0,V(gw,px(18)))
+        ui.PopStyleColor(1)
+        if ui.IsItemActive() then
+            if not NavL.hold or NavL.hold.g~=gname then NavL.hold={g=gname,t=getGameTimer()} end
+            if not NavL.grab and getGameTimer()-NavL.hold.t>=2000 then NavL.grab=gname end
+            ui.SetTooltip(NavL.grab and 'Тяни вверх или вниз, отпусти где нужно' or 'Держи 2 секунды, чтобы двигать раздел')
+        elseif NavL.hold and NavL.hold.g==gname and not NavL.grab then
+            NavL.hold=nil
+        end
+        if NavL.edit then
+            ui.SameLine(0,px(3))
+            if ui.SmallButton('^##gu'..gi) then moveGroup,moveDir=gi,-1 end
+            ui.SameLine(0,px(3))
+            if ui.SmallButton('v##gd'..gi) then moveGroup,moveDir=gi,1 end
+            ui.SameLine(0,px(3))
+            if ui.SmallButton('Aa##gr'..gi) then
+                NavL.rename={group=gname}
+                ffi.fill(NavL.buf,ffi.sizeof(NavL.buf))
+                ffi.copy(NavL.buf,groupOf(gname))
+            end
+        end
+        local list=NavL.items[gname]
+        for pos,id in ipairs(list) do
+            local i=idx[id]
+            local p=pages[i]
+            if p and not NavL.hidden[id] then
+                local m=H.modules[p.id]
+                local enabled=m.enabled and m.enabled()
+                local ink=m.failed and 0xFF5588FF or (enabled and 0xFFD0EA70 or 0xFF746353)
+                local az=layout.style=='arizona'
+                local isSel=page==i and not NavL.showHidden
+                if az then
+                    ink=m.failed and 0xFF5588FF or (enabled and AZ_GOLD or rgba(136,115,102))
+                    local r0=ui.GetCursorScreenPos()
+                    local w0=math.max(px(60),ui.GetContentRegionAvail().x-eyeW-px(2)-starW-px(4)-(NavL.edit and px(84) or 0))
+                    local r1=V(r0.x+eyeW+px(2)+w0,r0.y+px(24))
+                    local dl0=ui.GetWindowDrawList()
+                    dl0:AddRectFilled(r0,r1,isSel and AZ_SEL or (ui.IsMouseHoveringRect(r0,r1) and AZ_HOV or AZ_ROW),px(5))
+                    dl0:AddRect(r0,r1,isSel and AZ_GOLD or AZ_BORD,px(5),0,1)
+                end
+                if navEye(i,ink,eyeW) then hideId=id end
+                ui.SameLine(0,px(2))
+                local selW=math.max(px(60),ui.GetContentRegionAvail().x-starW-px(4)-(NavL.edit and px(84) or 0))
+                local rp=ui.GetCursorScreenPos()
+                local rmax=V(rp.x+selW,rp.y+px(24))
+                if not az and (isSel or ui.IsMouseHoveringRect(rp,rmax)) then
+                    ui.GetWindowDrawList():AddRectFilled(rp,rmax,isSel and 0xFF4D4F1A or 0xFF524021,px(12))
+                end
+                ui.PushStyleColor(ui.Col.Header,C(0,0,0,0))
+                ui.PushStyleColor(ui.Col.HeaderHovered,C(0,0,0,0))
+                ui.PushStyleColor(ui.Col.HeaderActive,C(0,0,0,0))
+                local clickedRow=ui.Selectable((az and '' or '  ')..(az and '' or titleOf(p))..'##nav'..i,false,0,V(selW,px(24)))
+                ui.PopStyleColor(3)
+                if az then
+                    local label=upperRu(titleOf(p))
+                    local col=isSel and AZ_GOLD or rgba(246,242,238)
+                    local tp=V(rp.x+px(4),rp.y+(px(24)-ui.GetFontSize())/2)
+                    local dl1=ui.GetWindowDrawList()
+                    dl1:PushClipRect(rp,rmax,true)
+                    dl1:AddText(tp,col,label)
+                    dl1:AddText(V(tp.x+.8,tp.y),col,label)
+                    dl1:PopClipRect()
+                end
+                if clickedRow then
+                    selectPage(i)
+                    NavL.showHidden=false
+                end
+                ui.SameLine(0,px(2))
+                if navStar(i,NavL.fav[id]==true,starW) then NavL.favClick={gname,id} end
+                if NavL.edit then
+                    ui.SameLine(0,px(3))
+                    if ui.SmallButton('^##up'..i) then moveItem,moveItemDir={gname,pos},-1 end
+                    ui.SameLine(0,px(3))
+                    if ui.SmallButton('v##dn'..i) then moveItem,moveItemDir={gname,pos},1 end
+                    ui.SameLine(0,px(3))
+                    if ui.SmallButton('Aa##rn'..i) then
+                        NavL.rename={id=p.id}
+                        ffi.fill(NavL.buf,ffi.sizeof(NavL.buf))
+                        ffi.copy(NavL.buf,titleOf(p))
+                    end
+                end
+            end
+        end
+      end
+    end
+    if hideId then
+        NavL.hidden[hideId]=true
+        local cur=pages[page]
+        if cur and cur.id==hideId then selectPage(0) end
+        navSave()
+    end
+    -- перетаскивание раздела мышкой после удержания 2 секунды
+    if NavL.grab then
+        local gi
+        for i,name in ipairs(NavL.gorder) do if name==NavL.grab then gi=i end end
+        local my=ui.GetMousePos().y
+        local prev,nxt=NavL.gorder[gi-1],NavL.gorder[gi+1]
+        if prev and NavL.hy[prev] and my<NavL.hy[prev]+px(8) then moveGroup,moveDir=gi,-1
+        elseif nxt and NavL.hy[nxt] and my>NavL.hy[nxt]-px(2) then moveGroup,moveDir=gi,1 end
+    end
+    if moveGroup then
+        local to=moveGroup+moveDir
+        if NavL.gorder[to] then
+            NavL.gorder[moveGroup],NavL.gorder[to]=NavL.gorder[to],NavL.gorder[moveGroup]
+            if not NavL.grab then navSave() end
+        end
+    end
+    if moveItem then
+        local list=NavL.items[moveItem[1]]
+        local from=moveItem[2]
+        local to=from+moveItemDir
+        if list and list[to] then
+            list[from],list[to]=list[to],list[from]
+            navSave()
+        end
+    end
+    if NavL.favClick then
+        local fc=NavL.favClick
+        NavL.favClick=nil
+        navFav(fc[1],fc[2])
+    end
+    if NavL.edit then
+        ui.Spacing();ui.Separator()
+        if NavL.rename then
+            text('Новое название (Enter - сохранить, пусто - по умолчанию)',muted,true)
+            ui.PushItemWidth(-1)
+            local itf=ui.InputTextFlags
+            local fl=(itf and itf.EnterReturnsTrue) or 32
+            local done=ui.InputText('##nav_rename',NavL.buf,ffi.sizeof(NavL.buf),fl)
+            ui.PopItemWidth()
+            if done or button('Сохранить##nav_ok',-1) then
+                local v=ffi.string(NavL.buf):match('^%s*(.-)%s*$')
+                local r=NavL.rename
+                if r.id then NavL.titles[r.id]=(v~='' and v) or nil
+                elseif r.group then NavL.gnames[r.group]=(v~='' and v) or nil end
+                NavL.rename=nil
+                navSave()
+            end
+        end
+        if button('Сбросить порядок, названия и скрытое',-1) then
+            NavL.loaded=false
+            os.remove(NavL.path)
+            navLoad()
+            NavL.rename=nil
+        end
     end
 end
 local colors={
@@ -8183,7 +9259,126 @@ local colors={
     {ui.Col.FrameBgHovered,C(.17,.25,.33,1)}, {ui.Col.SliderGrab,accent},
     {ui.Col.SliderGrabActive,C(.73,1,.92,1)}, {ui.Col.Separator,C(.17,.23,.31,1)}
 }
+local colorsAz
+do
+    local P=H.theme.p
+    colorsAz={
+        {ui.Col.WindowBg,P.win}, {ui.Col.ChildBg,P.child},
+        {ui.Col.Border,P.border}, {ui.Col.Text,bright},
+        {ui.Col.Button,P.btn}, {ui.Col.ButtonHovered,P.btnH},
+        {ui.Col.ButtonActive,P.btnA}, {ui.Col.Header,P.head},
+        {ui.Col.HeaderHovered,P.headH}, {ui.Col.HeaderActive,P.headA},
+        {ui.Col.FrameBg,P.frame}, {ui.Col.FrameBgActive,P.frameA},
+        {ui.Col.FrameBgHovered,P.frameH}, {ui.Col.SliderGrab,P.acc},
+        {ui.Col.SliderGrabActive,P.accH}, {ui.Col.Separator,P.sep}
+    }
+end
+-- Окно подбора цвета интерфейса (как в Arizona): палитра, оттенок, hex, сброс, принять / отменить
+do
+    local T=H.theme
+    local open=ui.new.bool(false)
+    local hexBuf=ui.new.char[8]()
+    local pick={h=0,s=1,v=1}
+    local backup,done
+    local function clamp(x) return math.max(0,math.min(1,x)) end
+    local function syncHex()
+        local r,g,b=T.hsv(pick.h,pick.s,pick.v)
+        ffi.fill(hexBuf,8)
+        ffi.copy(hexBuf,('#%02X%02X%02X'):format(math.floor(r*255+.5),math.floor(g*255+.5),math.floor(b*255+.5)))
+    end
+    local function live()
+        local r,g,b=T.hsv(pick.h,pick.s,pick.v)
+        T.apply({r,g,b})
+        syncHex()
+    end
+    local function load(c)
+        pick.h,pick.s,pick.v=T.toHsv(c[1],c[2],c[3])
+        syncHex()
+    end
+    function T.openPicker()
+        backup=T.acc and {T.acc[1],T.acc[2],T.acc[3]} or nil
+        done=false
+        load(T.acc or T.default)
+        open[0]=true
+    end
+    local function revert()
+        T.apply(backup)
+    end
+    ui.OnFrame(function() return open[0] and not isPauseMenuActive() end,function()
+        local screen=ui.GetIO().DisplaySize
+        ui.SetNextWindowPos(V(screen.x*.5,screen.y*.5),ui.Cond.Appearing,V(.5,.5))
+        ui.Begin('Цвет интерфейса###helpa_color',open,ui.WindowFlags.AlwaysAutoResize+ui.WindowFlags.NoCollapse)
+        ui.TextUnformatted('Выбери цвет интерфейса Helpa')
+        ui.Spacing()
+        local S=190
+        local p0=ui.GetCursorScreenPos()
+        local dl=ui.GetWindowDrawList()
+        local hr,hg,hb=T.hsv(pick.h,1,1)
+        local hc=T.pack(hr,hg,hb)
+        local p1=V(p0.x+S,p0.y+S)
+        dl:AddRectFilledMultiColor(p0,p1,0xFFFFFFFF,hc,hc,0xFFFFFFFF)
+        dl:AddRectFilledMultiColor(p0,p1,0x00000000,0x00000000,0xFF000000,0xFF000000)
+        ui.InvisibleButton('##helpa_sv',V(S,S))
+        if ui.IsItemActive() then
+            local m=ui.GetMousePos()
+            pick.s,pick.v=clamp((m.x-p0.x)/S),1-clamp((m.y-p0.y)/S)
+            live()
+        end
+        dl:AddCircle(V(p0.x+pick.s*S,p0.y+(1-pick.v)*S),6,0xFFFFFFFF,16,2)
+        ui.SameLine(0,12)
+        local bx=ui.GetCursorScreenPos()
+        local W=26
+        for i=0,5 do
+            local r1,g1,b1=T.hsv(i/6,1,1)
+            local r2,g2,b2=T.hsv((i+1)/6,1,1)
+            local c1,c2=T.pack(r1,g1,b1),T.pack(r2,g2,b2)
+            local y0,y1=bx.y+S*i/6,bx.y+S*(i+1)/6
+            dl:AddRectFilledMultiColor(V(bx.x,y0),V(bx.x+W,y1),c1,c1,c2,c2)
+        end
+        ui.InvisibleButton('##helpa_hue',V(W,S))
+        if ui.IsItemActive() then
+            pick.h=clamp((ui.GetMousePos().y-bx.y)/S)*.9999
+            live()
+        end
+        local my=bx.y+pick.h*S
+        dl:AddRect(V(bx.x-2,my-3),V(bx.x+W+2,my+3),0xFFFFFFFF,2)
+        ui.Spacing()
+        ui.PushItemWidth(S)
+        if ui.InputText('##helpa_hex',hexBuf,8) then
+            local hx=ffi.string(hexBuf):match('^#?(%x%x%x%x%x%x)$')
+            if hx then
+                load({tonumber(hx:sub(1,2),16)/255,tonumber(hx:sub(3,4),16)/255,tonumber(hx:sub(5,6),16)/255})
+                local r,g,b=T.hsv(pick.h,pick.s,pick.v)
+                T.apply({r,g,b})
+            end
+        end
+        ui.PopItemWidth()
+        if ui.Button('Вернуть стандартный',V(S+W+12,26)) then
+            T.apply(nil)
+            load(T.default)
+        end
+        local half=math.floor((S+W+12-8)/2)
+        local n=H.skin.pushSel()
+        if ui.Button('Принять',V(half,30)) then
+            done=true;open[0]=false;saveLayout()
+        end
+        ui.PopStyleColor(n)
+        ui.SameLine(0,8)
+        if ui.Button('Отменить',V(half,30)) then open[0]=false end
+        ui.End()
+        if not open[0] and not done then revert() end
+    end)
+end
 local function renderPanel()
+    local az=layout.style=='arizona'
+    if az then
+        accent.x,accent.y,accent.z=H.theme.p.acc.x,H.theme.p.acc.y,H.theme.p.acc.z
+        muted.x,muted.y,muted.z=.80,.70,.64
+    else
+        accent.x,accent.y,accent.z=.43,.92,.82
+        muted.x,muted.y,muted.z=.66,.73,.82
+    end
+    local colors=az and colorsAz or colors
     local screen=ui.GetIO().DisplaySize
     if screen.x<480 or screen.y<300 then return end
     local phone=H.modules.PhoneFilter
@@ -8237,12 +9432,25 @@ local function renderPanel()
         ui.SetWindowFontScale(1)
         layout.font=ui.GetFontSize()*layout.zoom
         panelFont()
+        if az then
+            local wp,ws=ui.GetWindowPos(),ui.GetWindowSize()
+            pcall(function()
+                ui.GetWindowDrawList():AddRectFilledMultiColor(wp,V(wp.x+ws.x,wp.y+ws.y),
+                    H.theme.p.i.g1,H.theme.p.i.g2,H.theme.p.i.g3,H.theme.p.i.g4)
+            end)
+        end
         ui.AlignTextToFramePadding()
-        text('HELPA',accent)
+        if az then
+            panelFont(1.25)
+            text('HELPA',bright)
+            panelFont()
+        else
+            text('HELPA',accent)
+        end
         ui.SameLine(px(80))
         ui.AlignTextToFramePadding()
         layout.ver=layout.ver or H.updateVersion() or Portable.version
-        text('/helpa   v'..layout.ver,muted)
+        text('v'..layout.ver,muted)
         ui.SameLine(px(297))
         if button('-##zoom_out',px(34)) then setZoom(percent-10) end
         ui.SameLine(0,px(5))
@@ -8250,8 +9458,19 @@ local function renderPanel()
         if ui.IsItemHovered() then ui.SetTooltip('Вернуть 100%%') end
         ui.SameLine(0,px(5))
         if button('+##zoom_in',px(34)) and percent<maxPct then setZoom(percent+10) end
-        ui.SameLine(w-px(143))
-        if button('Закрыть    Esc',px(128)) then H.open[0]=false end
+        ui.SameLine(az and w-px(153) or w-px(143))
+        local hc=0
+        navLoad()
+        for _ in pairs(NavL.hidden) do hc=hc+1 end
+        if button('Скрытое'..(hc>0 and ('  ('..hc..')') or '')..'###helpa_hidden',az and px(104) or px(128),NavL.showHidden) then NavL.showHidden=not NavL.showHidden end
+        if az then
+            ui.SameLine(w-px(43))
+            local cp=ui.GetCursorScreenPos()
+            if ui.Button('##helpa_close',V(px(30),px(29))) then H.open[0]=false end
+            local dl=ui.GetWindowDrawList()
+            dl:AddLine(V(cp.x+px(9),cp.y+px(8)),V(cp.x+px(21),cp.y+px(21)),0xFFFFFFFF,2)
+            dl:AddLine(V(cp.x+px(21),cp.y+px(8)),V(cp.x+px(9),cp.y+px(21)),0xFFFFFFFF,2)
+        end
         ui.Spacing()
         ui.BeginChild('##navigation',V(px(201),0),true)
         panelFont()
@@ -8260,7 +9479,7 @@ local function renderPanel()
         ui.SameLine(0,px(9))
         ui.BeginChild('##details_'..page,V(0,0),true)
         panelFont()
-        if page==0 then reference() else section(pages[page]) end
+        if NavL.showHidden then hiddenView() elseif page==0 then reference() else section(pages[page]) end
         ui.EndChild()
     end
     ui.End()

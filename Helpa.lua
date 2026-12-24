@@ -1,4 +1,4 @@
--- HELPA-BUILD 249
+-- HELPA-BUILD 251
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -5410,7 +5410,7 @@ end
 -- ===================== Своя музыка: файл или YouTube, автоопределение ударов =====================
 local shake=ui.new.int(25)
 local club,clubPower,clubFlash=false,ui.new.int(70),ui.new.bool(true)
-local CL={style=13,speed=ui.new.int(100),ball=ui.new.bool(true),fog=ui.new.bool(true),
+local CL={sync=ui.new.int(0),style=13,speed=ui.new.int(100),ball=ui.new.bool(true),fog=ui.new.bool(true),
     lasers=ui.new.int(1),laserN=ui.new.int(14),laserPow=ui.new.int(100),
     pw=0,ph=0,
     hue=ui.new.int(280),flashPow=ui.new.int(60),flashEvery=ui.new.int(2),flashMode=1,flashHue=ui.new.int(200),flashCol=ui.new.float[3](1,1,1),lightCol=ui.new.float[3](.6,.2,1),lh=.75,ls=1}
@@ -5487,7 +5487,7 @@ local extraMusicLines={}
 saveMusicConfig=function()
     local f=io.open(musicCfg,'w')
     if not f then return end
-    f:write('shake='..shake[0]..'\ndelay='..legacyDelay..'\nbassdelay='..delay[0]..'\nplain='..(classic and '1' or '0')..'\norder='..order..'\nclub='..(club and '1' or '0')..'\nclubpower='..clubPower[0]..'\nclubflash='..(clubFlash[0] and '1' or '0')..'\nclubstyle='..CL.style..'\nclubspeed='..CL.speed[0]..'\nclubball='..(CL.ball[0] and '1' or '0')..'\nclubfog='..(CL.fog[0] and '1' or '0')..'\npanelw='..CL.pw..'\npanelh='..CL.ph..'\nclublightcol='..math.floor(CL.lightCol[0]*255+.5)..','..math.floor(CL.lightCol[1]*255+.5)..','..math.floor(CL.lightCol[2]*255+.5)..'\nclubflashpow='..CL.flashPow[0]..'\nclubflashevery='..CL.flashEvery[0]..'\nclubflashmode='..CL.flashMode..'\nclubflashcol='..math.floor(CL.flashCol[0]*255+.5)..','..math.floor(CL.flashCol[1]*255+.5)..','..math.floor(CL.flashCol[2]*255+.5)..'\nclublasers='..CL.lasers[0]..'\nclublaserline='..CL.laserN[0]..'\nclublaserpow='..CL.laserPow[0]..'\nsrc='..cleanText(savedSource)..'\n')
+    f:write('shake='..shake[0]..'\nsyncms='..CL.sync[0]..'\ndelay='..legacyDelay..'\nbassdelay='..delay[0]..'\nplain='..(classic and '1' or '0')..'\norder='..order..'\nclub='..(club and '1' or '0')..'\nclubpower='..clubPower[0]..'\nclubflash='..(clubFlash[0] and '1' or '0')..'\nclubstyle='..CL.style..'\nclubspeed='..CL.speed[0]..'\nclubball='..(CL.ball[0] and '1' or '0')..'\nclubfog='..(CL.fog[0] and '1' or '0')..'\npanelw='..CL.pw..'\npanelh='..CL.ph..'\nclublightcol='..math.floor(CL.lightCol[0]*255+.5)..','..math.floor(CL.lightCol[1]*255+.5)..','..math.floor(CL.lightCol[2]*255+.5)..'\nclubflashpow='..CL.flashPow[0]..'\nclubflashevery='..CL.flashEvery[0]..'\nclubflashmode='..CL.flashMode..'\nclubflashcol='..math.floor(CL.flashCol[0]*255+.5)..','..math.floor(CL.flashCol[1]*255+.5)..','..math.floor(CL.flashCol[2]*255+.5)..'\nclublasers='..CL.lasers[0]..'\nclublaserline='..CL.laserN[0]..'\nclublaserpow='..CL.laserPow[0]..'\nsrc='..cleanText(savedSource)..'\n')
     for _,line in ipairs(extraMusicLines) do f:write(line,'\n') end
     for _,item in ipairs(library) do
         f:write('item='..cleanText(item.src)..'\t'..cleanText(item.title)..'\n')
@@ -5556,6 +5556,9 @@ loadMusicConfig=function()
         elseif key=='clublaserline' then
             local n=tonumber(val)
             if n and n>=3 and n<=24 then CL.laserN[0]=math.floor(n) end
+        elseif key=='syncms' then
+            local n=tonumber(val)
+            if n and n>=-300 and n<=300 then CL.sync[0]=math.floor(n) end
         elseif key=='clublaserpow' then
             local n=tonumber(val)
             if n and n>=10 and n<=200 then CL.laserPow[0]=math.floor(n) end
@@ -6217,6 +6220,24 @@ local function syncBeat(reset)
         state.sync=true
     end
 end
+-- Sound reaches the ears later than BASS reports its position: add device latency.
+local lagSec
+local function audioLag()
+    local extra=CL.sync[0]*.001
+    if lagSec then return math.max(0,lagSec+extra) end
+    if not stream or not audio then return math.max(0,.11+extra) end
+    local ok,ms=pcall(function()
+        pcall(ffi.cdef,'typedef struct { unsigned f[14]; } HelpaBassInfo; int __stdcall BASS_GetInfo(HelpaBassInfo*);')
+        local info=ffi.new('HelpaBassInfo[1]')
+        if audio.BASS_GetInfo(info)==0 then return nil end
+        return tonumber(info[0].f[10])
+    end)
+    local v
+    if ok and ms and ms>=0 and ms<400 then v=ms*.001+.07 else v=.11 end
+    lagSec=math.max(.04,math.min(.25,v))
+    print(('[DealerBounce] audio lag compensation %d ms (device latency %s)'):format(lagSec*1000,tostring(ok and ms or 'n/a')))
+    return math.max(0,lagSec+extra)
+end
 local function beat(s,t)
     if not stream then return (t-s.started)/1000 end
     if audio.BASS_ChannelIsActive(stream)==0 then
@@ -6230,7 +6251,7 @@ local function beat(s,t)
     end
     local bytes=audio.BASS_ChannelGetPosition(stream,0)
     local pos=audio.BASS_ChannelBytes2Seconds(stream,bytes)
-    if pos>=0 and pos<86400 then s.lastPos=pos;return pos end
+    if pos>=0 and pos<86400 then s.lastPos=pos;return pos-audioLag() end
 end
 local hasClock,clockLib=pcall(require,'socket.core')
 local frameTime=hasClock and clockLib.gettime or function() return getGameTimer()*.001 end
@@ -6650,6 +6671,15 @@ end,function()
         if not muted and not classic then
             if slider('Тряска от баса','##bounce_shake',shake,C(.95,.75,.35,1),100) then changedAt=getGameTimer() end
         end
+        if not muted and not classic then
+            ui.PushStyleColor(color.Text,C(1,.62,.45,1))
+            ui.TextUnformatted('Синхрон с музыкой  (+ позже, - раньше)')
+            ui.PopStyleColor(1)
+            ui.PushItemWidth(CW)
+            if ui.SliderInt('##bounce_sync',CL.sync,-300,300,'%d мс') then changedAt=getGameTimer() end
+            ui.PopItemWidth()
+            if ui.Button('Сбросить синхрон###bounce_syncreset',V(CW,22)) then CL.sync[0]=0;changedAt=getGameTimer() end
+        end
         if not muted and stream then drawSeekUI(V) end
         if not muted then
             ui.Separator()
@@ -6739,7 +6769,7 @@ end
 local function clubPulse()
     local muted=state and state.mute
     local sec
-    if stream and audio and not muted then sec=trackTimes() end
+    if stream and audio and not muted then sec=trackTimes();if sec then sec=sec-audioLag() end end
     if not sec then sec=(getGameTimer()-(state and state.started or 0))/1000 end
     local T,S,n=track.T,track.S,track.n
     if not classic and track.ready and T and n and n>0 and not muted then

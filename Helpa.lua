@@ -1,4 +1,4 @@
--- HELPA-BUILD 220
+-- HELPA-BUILD 229
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -4981,6 +4981,14 @@ end
 
 -- ===================== Своя музыка: файл или YouTube, автоопределение ударов =====================
 local shake=ui.new.int(25)
+local club,clubPower,clubFlash=false,ui.new.int(70),ui.new.bool(true)
+local CL={style=1,speed=ui.new.int(100),ball=ui.new.bool(true),fog=ui.new.bool(true),
+    lasers=ui.new.int(1),laserN=ui.new.int(14),laserPow=ui.new.int(100),
+    pw=0,ph=0,
+    hue=ui.new.int(280),flashPow=ui.new.int(60),flashEvery=ui.new.int(2),flashMode=0,flashHue=ui.new.int(200)}
+local CLUB_STYLES={'Радуга (скачет по ударам)','Перелив (плавно меняется)','Красный','Оранжевый','Жёлтый','Зелёный','Бирюзовый','Синий','Фиолетовый','Розовый','Белый','Красный + синий','Свой цвет'}
+local CLUB_BASE={0,0,0,.07,.15,.33,.5,.6,.78,.9}
+local FLASH_MODES={'как свет','белый','свой цвет'}
 local delay=ui.new.int(0)
 local legacyDelay=0
 local srcBuf=ui.new.char[8192]()
@@ -5029,11 +5037,16 @@ local function libAdd(src,title)
     return #library
 end
 
+-- Порядок треков: once, repeat, next, shuffle
+local ORDERS={'once','repeat','next','shuffle'}
+local ORDER_NAME={once='Один раз',['repeat']='Повтор одного',next='По очереди',shuffle='Случайно'}
+local order='once'
+local orderIdx
 local extraMusicLines={}
 saveMusicConfig=function()
     local f=io.open(musicCfg,'w')
     if not f then return end
-    f:write('shake='..shake[0]..'\ndelay='..legacyDelay..'\nbassdelay='..delay[0]..'\nplain='..(classic and '1' or '0')..'\nsrc='..cleanText(savedSource)..'\n')
+    f:write('shake='..shake[0]..'\ndelay='..legacyDelay..'\nbassdelay='..delay[0]..'\nplain='..(classic and '1' or '0')..'\norder='..order..'\nclub='..(club and '1' or '0')..'\nclubpower='..clubPower[0]..'\nclubflash='..(clubFlash[0] and '1' or '0')..'\nclubstyle='..CL.style..'\nclubspeed='..CL.speed[0]..'\nclubball='..(CL.ball[0] and '1' or '0')..'\nclubfog='..(CL.fog[0] and '1' or '0')..'\npanelw='..CL.pw..'\npanelh='..CL.ph..'\nclubhue='..CL.hue[0]..'\nclubflashpow='..CL.flashPow[0]..'\nclubflashevery='..CL.flashEvery[0]..'\nclubflashmode='..CL.flashMode..'\nclubflashhue='..CL.flashHue[0]..'\nclublasers='..CL.lasers[0]..'\nclublaserline='..CL.laserN[0]..'\nclublaserpow='..CL.laserPow[0]..'\nsrc='..cleanText(savedSource)..'\n')
     for _,line in ipairs(extraMusicLines) do f:write(line,'\n') end
     for _,item in ipairs(library) do
         f:write('item='..cleanText(item.src)..'\t'..cleanText(item.title)..'\n')
@@ -5054,6 +5067,51 @@ loadMusicConfig=function()
             if n and n>=0 and n<=100 then shake[0]=math.floor(n) end
         elseif key=='delay' then
             legacyDelay=tonumber(val) or 0
+        elseif key=='club' then club=val=='1'
+        elseif key=='clubpower' then
+            local n=tonumber(val)
+            if n and n>=10 and n<=100 then clubPower[0]=math.floor(n) end
+        elseif key=='clubflash' then clubFlash[0]=val~='0'
+        elseif key=='clubstyle' then
+            local n=tonumber(val)
+            if n and CLUB_STYLES[n] then CL.style=math.floor(n) end
+        elseif key=='clubspeed' then
+            local n=tonumber(val)
+            if n and n>=30 and n<=250 then CL.speed[0]=math.floor(n) end
+        elseif key=='clubball' then CL.ball[0]=val~='0'
+        elseif key=='clubfog' then CL.fog[0]=val~='0'
+        elseif key=='panelw' then
+            local n=tonumber(val)
+            if n and n>=240 and n<=4000 then CL.pw=math.floor(n) end
+        elseif key=='panelh' then
+            local n=tonumber(val)
+            if n and n>=200 and n<=4000 then CL.ph=math.floor(n) end
+        elseif key=='clubhue' then
+            local n=tonumber(val)
+            if n and n>=0 and n<=360 then CL.hue[0]=math.floor(n) end
+        elseif key=='clubflashpow' then
+            local n=tonumber(val)
+            if n and n>=0 and n<=100 then CL.flashPow[0]=math.floor(n) end
+        elseif key=='clubflashevery' then
+            local n=tonumber(val)
+            if n and n>=1 and n<=8 then CL.flashEvery[0]=math.floor(n) end
+        elseif key=='clubflashmode' then
+            local n=tonumber(val)
+            if n and FLASH_MODES[n+1] then CL.flashMode=math.floor(n) end
+        elseif key=='clubflashhue' then
+            local n=tonumber(val)
+            if n and n>=0 and n<=360 then CL.flashHue[0]=math.floor(n) end
+        elseif key=='clublasers' then
+            local n=tonumber(val)
+            if n and n>=0 and n<=3 then CL.lasers[0]=math.floor(n) end
+        elseif key=='clublaserline' then
+            local n=tonumber(val)
+            if n and n>=3 and n<=24 then CL.laserN[0]=math.floor(n) end
+        elseif key=='clublaserpow' then
+            local n=tonumber(val)
+            if n and n>=10 and n<=200 then CL.laserPow[0]=math.floor(n) end
+        elseif key=='order' then
+            if ORDER_NAME[val] then order=val end
         elseif key=='classic' or key=='plain' then
             classic=val=='1'
         elseif key=='bassdelay' then
@@ -5523,6 +5581,47 @@ local function useItem(i)
     local item=library[i]
     if item then useSource(item.src,false) end
 end
+local function moveItem(i,d)
+    local j=i+d
+    if not library[i] or not library[j] then return end
+    library[i],library[j]=library[j],library[i]
+    if orderIdx==i then orderIdx=j elseif orderIdx==j then orderIdx=i end
+    changedAt=getGameTimer()
+end
+local function setOrder(o)
+    if not ORDER_NAME[o] then return end
+    order=o
+    changedAt=getGameTimer()
+    notice('Порядок: '..ORDER_NAME[o])
+end
+local endGuard=0
+-- Вызывается, когда трек доиграл до конца.
+local function trackEnded(s)
+    local now=getGameTimer()
+    if now<endGuard then return end
+    endGuard=now+3000
+    if order=='once' then return end
+    local d=H.modules.DanceSync
+    if d and d.isGuest and d.isGuest() then return end
+    if order=='repeat' or #library==0 then
+        if stream then audio.BASS_ChannelPlay(stream,1) end
+        s.lastK=nil
+        return
+    end
+    local cur=libIndex(savedSource or '') or orderIdx or 0
+    local n=#library
+    local nxt
+    if order=='shuffle' then
+        if n==1 then nxt=1 else
+            repeat nxt=math.random(n) until nxt~=cur
+        end
+    else
+        nxt=cur%n+1
+    end
+    orderIdx=nxt
+    local item=library[nxt]
+    if item then useSource(item.src,false) end
+end
 local function removeItem(i)
     local item=library[i]
     if not item then return end
@@ -5671,7 +5770,10 @@ local function syncBeat(reset)
 end
 local function beat(s,t)
     if not stream then return (t-s.started)/1000 end
-    if audio.BASS_ChannelIsActive(stream)==0 then return end
+    if audio.BASS_ChannelIsActive(stream)==0 then
+        if not s.paused and not (state and state.mute) then pcall(trackEnded,s) end
+        return
+    end
     if s.meter~=stream then
         s.meter=stream
         local peaks=audio.BASS_ChannelGetLevel(stream)
@@ -5835,6 +5937,28 @@ local function settings(arg)
         musicCommand((raw:gsub('^%a+%s*','')))
         return
     end
+    if arg=='club' or arg:match('^club%s') then
+        local v=arg:match('^club%s+(%a+)$')
+        if v=='on' then setClub(true) elseif v=='off' then setClub(false) else setClub(not club) end
+        return
+    end
+    if arg:match('^seek%s+') then
+        local v=arg:match('^seek%s+(.-)$')
+        local pos=trackTimes()
+        if not pos then notice('Сначала включи музыку');return end
+        local mm,ss=v:match('^(%d+):(%d+)$')
+        if mm then seekTo(tonumber(mm)*60+tonumber(ss))
+        elseif v:match('^[+-]%d+$') then seekBy(tonumber(v))
+        elseif v:match('^%d+$') then seekTo(tonumber(v))
+        else notice('/bounce seek +10 | -10 | 1:30') end
+        return
+    end
+    if arg=='order' or arg:match('^order%s+') then
+        local o=arg:match('^order%s+(%a+)$')
+        local map={once='once',['repeat']='repeat',next='next',shuffle='shuffle',random='shuffle'}
+        if o and map[o] then setOrder(map[o]) else notice('/bounce order once|repeat|next|shuffle') end
+        return
+    end
     if arg:match('^shake%s+') then
         local n=tonumber(arg:match('^shake%s+(%d+)$'))
         if n and n<=100 then shake[0]=n;changedAt=getGameTimer();notice('Тряска экрана  '..n) else notice('/bounce shake 0-100') end
@@ -5864,6 +5988,119 @@ function M.onScriptTerminate(script)
 end
 
 -- Only this window requests the mouse. The existing HUD never captures input.
+-- ===================== Перемотка и режим клуба =====================
+local seekV,seekDrag,seekReady=ui.new.int(0),false,false
+local function trackTimes()
+    if not stream or not audio then return end
+    local ok,pos,len=pcall(function()
+        return tonumber(audio.BASS_ChannelBytes2Seconds(stream,audio.BASS_ChannelGetPosition(stream,0))),
+               tonumber(audio.BASS_ChannelBytes2Seconds(stream,audio.BASS_ChannelGetLength(stream,0)))
+    end)
+    if ok and pos and len and len>1 and pos>=0 and pos<=len+1 then return pos,len end
+end
+local function seekTo(sec)
+    local pos,len=trackTimes()
+    if not pos then return false end
+    sec=math.max(0,math.min(len-.5,sec))
+    if not seekReady then
+        pcall(ffi.cdef,'uint64_t __stdcall BASS_ChannelSeconds2Bytes(unsigned,double);')
+        pcall(ffi.cdef,'int __stdcall BASS_ChannelSetPosition(unsigned,uint64_t,unsigned);')
+        seekReady=true
+    end
+    if audio.BASS_ChannelSetPosition(stream,audio.BASS_ChannelSeconds2Bytes(stream,sec),0)==0 then return false end
+    if state then state.cursor=nil;state.lastK=nil end
+    return true
+end
+local function fmtTime(x) x=math.max(0,x);return ('%d:%02d'):format(math.floor(x/60),math.floor(x%60)) end
+local function seekBy(d)
+    local pos=trackTimes()
+    if pos and seekTo(pos+d) then notice('Перемотка  '..fmtTime(pos+d)) end
+end
+local function setClub(on)
+    club=on
+    changedAt=getGameTimer()
+    if on and not state and pending~='on' then pending='on' end
+    notice(on and 'Режим клуба включён' or 'Режим клуба выключен')
+end
+local panelW=272
+local function drawSeekUI(V)
+    local CW=panelW
+    local HW=math.floor((CW-6)/2)
+    local pos,len=trackTimes()
+    if pos then
+        ui.TextUnformatted('Перемотка  '..fmtTime(pos)..' / '..fmtTime(len))
+        ui.PushItemWidth(CW)
+        if not seekDrag then seekV[0]=math.floor(pos) end
+        local changed=ui.SliderInt('##bounce_seek',seekV,0,math.floor(len),'')
+        seekDrag=ui.IsItemActive()
+        if ui.IsItemDeactivatedAfterEdit then
+            if ui.IsItemDeactivatedAfterEdit() then seekTo(seekV[0]) end
+        elseif changed then seekTo(seekV[0]) end
+        ui.PopItemWidth()
+        if ui.Button('<< 10 с###bounce_back',V(HW,26)) then seekBy(-10) end
+        ui.SameLine()
+        if ui.Button('10 с >>###bounce_fwd',V(HW,26)) then seekBy(10) end
+    end
+end
+local function drawClubUI(V)
+    local CW=panelW
+    local HW=math.floor((CW-6)/2)
+    if ui.Button((club and 'Режим клуба: ВКЛ' or 'Режим клуба')..'###bounce_club',V(CW,29)) then setClub(not club) end
+    if not club then return end
+    local function mark() changedAt=getGameTimer() end
+    if ui.CollapsingHeader('Цвет и общий свет') then
+        ui.TextUnformatted('Цвет света')
+        ui.PushItemWidth(CW)
+        if ui.BeginCombo('##club_style',CLUB_STYLES[CL.style]) then
+            for i,name in ipairs(CLUB_STYLES) do
+                if ui.Selectable(name..'###club_st'..i,CL.style==i) then CL.style=i;mark() end
+            end
+            ui.EndCombo()
+        end
+        if CL.style==13 then
+            ui.TextUnformatted('Оттенок (0-360)')
+            if ui.SliderInt('##club_hue',CL.hue,0,360,'%d') then mark() end
+        end
+        ui.TextUnformatted('Яркость эффектов (%)')
+        if ui.SliderInt('##club_power',clubPower,10,100,'%d') then mark() end
+        ui.TextUnformatted('Скорость лучей и перелива (%)')
+        if ui.SliderInt('##club_speed',CL.speed,30,250,'%d') then mark() end
+        ui.PopItemWidth()
+        if ui.Checkbox('Блики дискошара',CL.ball) then mark() end
+        ui.SameLine()
+        if ui.Checkbox('Дым',CL.fog) then mark() end
+    end
+    if ui.CollapsingHeader('Лазеры') then
+        ui.TextUnformatted('Источники (0 - выкл, 1 - центр, 2 - по бокам, 3 - все)')
+        ui.PushItemWidth(CW)
+        if ui.SliderInt('##club_lasers',CL.lasers,0,3,'%d') then mark() end
+        ui.TextUnformatted('Лучей в веере')
+        if ui.SliderInt('##club_laserN',CL.laserN,3,24,'%d') then mark() end
+        ui.TextUnformatted('Яркость (%)')
+        if ui.SliderInt('##club_laserP',CL.laserPow,10,200,'%d') then mark() end
+        ui.PopItemWidth()
+    end
+    if ui.CollapsingHeader('Вспышки') then
+        if ui.Checkbox('Вспышки включены',clubFlash) then mark() end
+        ui.PushItemWidth(CW)
+        ui.TextUnformatted('Сила вспышек (%)')
+        if ui.SliderInt('##club_flashpow',CL.flashPow,0,100,'%d') then mark() end
+        ui.TextUnformatted('Как часто: каждый N-й удар (1 - часто, 8 - редко)')
+        if ui.SliderInt('##club_flashevery',CL.flashEvery,1,8,'%d') then mark() end
+        ui.PopItemWidth()
+        if ui.Button('Цвет вспышек:  '..FLASH_MODES[CL.flashMode+1]..'###club_flashmode',V(CW,26)) then
+            CL.flashMode=(CL.flashMode+1)%#FLASH_MODES
+            mark()
+        end
+        if CL.flashMode==2 then
+            ui.TextUnformatted('Оттенок вспышки (0-360)')
+            ui.PushItemWidth(CW)
+            if ui.SliderInt('##club_flashhue',CL.flashHue,0,360,'%d') then mark() end
+            ui.PopItemWidth()
+        end
+        ui.TextUnformatted('Мерцание: не включай при светочувствительности')
+    end
+end
 local panel=ui.OnFrame(function()
     return menu[0] and focused and not isPauseMenuActive() and not isGamePaused()
         and not sampIsDialogActive() and not sampIsChatInputActive()
@@ -5887,16 +6124,27 @@ end,function()
     ui.PushStyleColor(color.Button,C(.18,.22,.33,1))
     ui.PushStyleColor(color.ButtonHovered,C(.25,.32,.49,1))
     ui.PushStyleColor(color.ButtonActive,C(.19,.28,.46,1))
-    local flags=W.NoCollapse+W.NoResize+W.AlwaysAutoResize+W.NoSavedSettings
-    ui.SetNextWindowSizeConstraints(V(0,0),V(screen.x-12,screen.y-12))
+    local flags=W.NoCollapse+W.NoSavedSettings
+    ui.SetNextWindowSizeConstraints(V(250,220),V(screen.x-12,screen.y-12))
+    ui.SetNextWindowSize(V(CL.pw>0 and CL.pw or 320,CL.ph>0 and CL.ph or math.min(780,screen.y-80)),ui.Cond.FirstUseEver)
     if ui.Begin('DealerBounce   /   Прыжок',menu,flags) then
+        local CW=math.max(220,math.floor(ui.GetContentRegionAvail().x-2))
+        panelW=CW
+        local HW=math.floor((CW-6)/2)
+        do
+            local ws=ui.GetWindowSize()
+            if math.abs(ws.x-CL.pw)>=2 or math.abs(ws.y-CL.ph)>=2 then
+                CL.pw,CL.ph=math.floor(ws.x),math.floor(ws.y)
+                changedAt=getGameTimer()
+            end
+        end
         local function slider(label,id,value,tint,top)
             ui.PushStyleColor(color.Text,tint)
             ui.TextUnformatted(label)
             ui.PopStyleColor(1)
             ui.PushStyleColor(color.SliderGrab,tint)
             ui.PushStyleColor(color.SliderGrabActive,C(1,1,1,1))
-            ui.PushItemWidth(272)
+            ui.PushItemWidth(CW)
             local edited=ui.SliderInt(id,value,0,top or 60,'%d%%')
             ui.PopItemWidth()
             ui.PopStyleColor(2)
@@ -5904,18 +6152,18 @@ end,function()
             return edited
         end
         local muted=M.isSilent()
-        if ui.Button('Без музыки',V(132,29)) then playMode(true) end
+        if ui.Button('Без музыки',V(HW,29)) then playMode(true) end
         ui.SameLine()
-        if ui.Button('С музыкой',V(132,29)) then playMode(false) end
+        if ui.Button('С музыкой',V(HW,29)) then playMode(false) end
         if not muted then
-        if ui.Button('Стандартная',V(132,29)) then useDefault(false);if not state then pending='on' end end
+        if ui.Button('Стандартная',V(HW,29)) then useDefault(false);if not state then pending='on' end end
         ui.SameLine()
-        if ui.Button(classic and 'Прыжки под бас' or 'Обычные прыжки',V(132,29)) then setClassic(not classic) end
+        if ui.Button(classic and 'Прыжки под бас' or 'Обычные прыжки',V(HW,29)) then setClassic(not classic) end
         ui.Separator()
         else
             ui.TextUnformatted('Темп без музыки')
             local old=tempo[0]
-            ui.PushItemWidth(272)
+            ui.PushItemWidth(CW)
             if ui.SliderInt('##silent_bpm',tempo,60,210,'%d BPM') then
                 tempo[0]=math.max(60,math.min(210,tempo[0]))
                 if state and state.mute then
@@ -5926,7 +6174,7 @@ end,function()
             end
             ui.PopItemWidth()
         end
-        M.drawTargets(272,1)
+        M.drawTargets(CW,1)
         ui.Separator()
         slider('Вверх','##bounce_up',up,C(.38,.87,1,1))
         slider('Вниз и вширь','##bounce_down',down,C(.84,.65,1,1))
@@ -5934,30 +6182,31 @@ end,function()
             setVolume(math.max(0,math.min(100,volume[0])),true)
             volume[0]=level
         end
+        if not muted and not classic then
+            if slider('Тряска от баса','##bounce_shake',shake,C(.95,.75,.35,1),100) then changedAt=getGameTimer() end
+        end
+        if not muted and stream then drawSeekUI(V) end
         ui.Separator()
-        if ui.Button(state and 'Выключить' or 'Включить',V(132,29)) then
+        if ui.Button(state and 'Выключить' or 'Включить',V(HW,29)) then
             pending=state and 'off' or 'on'
         end
         ui.SameLine()
-        if ui.Button('Сброс прыжка',V(132,29)) then setPower(30,35) end
-        if ui.Button('Танцевать вместе',V(272,29)) then
+        if ui.Button('Сброс прыжка',V(HW,29)) then setPower(30,35) end
+        if ui.Button('Танцевать вместе',V(CW,29)) then
             M.openDance()
         end
-        ui.Separator()
-        ui.TextUnformatted(muted and 'Ручная поправка ритма' or (classic and 'Обычные прыжки  |  135 BPM' or 'Автобас  |  Ручная поправка ритма'))
-        if ui.Button('В такт',V(132,29)) then syncBeat(false) end
-        ui.SameLine()
-        if ui.Button('Сброс ритма',V(132,29)) then syncBeat(true) end
+        drawClubUI(V)
+
         if not muted then
             ui.Separator()
             if stream then
-                ui.PushTextWrapPos(ui.GetCursorPosX()+272)
+                ui.PushTextWrapPos(ui.GetCursorPosX()+CW)
                 ui.TextUnformatted('Звук  ·  '..selectedOutput)
                 ui.PopTextWrapPos()
-                if ui.Button('Сменить устройство звука',V(272,29)) then switchOutput() end
+                if ui.Button('Сменить устройство звука',V(CW,29)) then switchOutput() end
             end
             ui.TextUnformatted('Ссылка на песню или файл + Enter')
-            ui.PushItemWidth(272)
+            ui.PushItemWidth(CW)
             local itf=ui.InputTextFlags
             if focusSource then ui.SetKeyboardFocusHere(0);focusSource=false end
             local flagsText=((itf and itf.AutoSelectAll) or 0)+((itf and itf.EnterReturnsTrue) or 32)
@@ -5966,29 +6215,31 @@ end,function()
                 if value:find('%S') then useSource(value,false) end
             end
             ui.PopItemWidth()
-            if ui.Button('Вставить из буфера',V(132,29)) then pasteFromClipboard();focusSource=true end
+            if ui.Button('Вставить из буфера',V(HW,29)) then pasteFromClipboard();focusSource=true end
             ui.SameLine()
-            if ui.Button('Очистить',V(132,29)) then ffi.fill(srcBuf,ffi.sizeof(srcBuf)) end
+            if ui.Button('Очистить',V(HW,29)) then ffi.fill(srcBuf,ffi.sizeof(srcBuf)) end
+            if ui.Button('Порядок:  '..ORDER_NAME[order]..'###bounce_order',V(CW,26)) then
+                local k=1
+                for n,o in ipairs(ORDERS) do if o==order then k=n end end
+                setOrder(ORDERS[k%#ORDERS+1])
+            end
             ui.TextUnformatted('Сохранённые треки (нажми, чтобы включить)')
-            ui.BeginChild('##bounce_lib',V(272,130),true)
-            local removeIndex
+            ui.BeginChild('##bounce_lib',V(CW,130),true)
+            local removeIndex,moveI,moveD
             if #library==0 then ui.TextUnformatted('Пока пусто') end
             for i,item in ipairs(library) do
-                if ui.Selectable(i..'. '..item.title..'###bounce_sel'..i,savedSource==item.src,0,V(226,0)) then useItem(i) end
+                if ui.Selectable(i..'. '..item.title..'###bounce_sel'..i,savedSource==item.src,0,V(math.max(60,CW-110),0)) then useItem(i);orderIdx=i end
+                ui.SameLine()
+                if ui.Button('^###bounce_up'..i,V(22,0)) then moveI,moveD=i,-1 end
+                ui.SameLine()
+                if ui.Button('v###bounce_dn'..i,V(22,0)) then moveI,moveD=i,1 end
                 ui.SameLine()
                 if ui.Button('X###bounce_del'..i,V(28,0)) then removeIndex=i end
             end
             ui.EndChild()
+            if moveI then moveItem(moveI,moveD) end
             if removeIndex then removeItem(removeIndex) end
             ui.TextUnformatted(musicStatus())
-            if not classic then
-                ui.TextUnformatted('Тряска от баса (%)')
-                ui.PushItemWidth(272)
-                if ui.SliderInt('##bounce_shake',shake,0,100,'%d') then changedAt=getGameTimer() end
-                ui.TextUnformatted('Сдвиг (мс)   + раньше,  - позже')
-                if ui.SliderInt('##bounce_delay',delay,-600,600,'%d') then changedAt=getGameTimer() end
-                ui.PopItemWidth()
-            end
         end
     end
     ui.End()
@@ -6012,6 +6263,204 @@ end)
 overlay.HideCursor=true
 overlay.LockPlayer=false
 
+-- ===================== Режим клуба: свет, лучи, вспышки в такт =====================
+local clubS={k=-1,flashAt=-9,beatAt=0,hue=.78}
+local function rgba(h,sat,v,a,raw)
+    h=h%1
+    if not raw then
+        local st=CL.style
+        if st==12 then h=(math.floor(h*8)%2==0) and 0 or .6
+        elseif st==11 then sat=sat*.05
+        elseif st==13 then h=(CL.hue[0]/360+(h-.5)*.05)%1
+        elseif st>2 then h=(CLUB_BASE[st]+(h-.5)*.07)%1 end
+    end
+    local i,f=math.floor(h*6),h*6-math.floor(h*6)
+    local p,q,t=v*(1-sat),v*(1-f*sat),v*(1-(1-f)*sat)
+    local r,g,b
+    i=i%6
+    if i==0 then r,g,b=v,t,p elseif i==1 then r,g,b=q,v,p elseif i==2 then r,g,b=p,v,t
+    elseif i==3 then r,g,b=p,q,v elseif i==4 then r,g,b=t,p,v else r,g,b=v,p,q end
+    local function c(x) return math.floor(math.max(0,math.min(1,x))*255+.5) end
+    return c(a)*16777216+c(b)*65536+c(g)*256+c(r)
+end
+local function clubPulse()
+    local muted=state and state.mute
+    local sec
+    if stream and audio and not muted then sec=trackTimes() end
+    if not sec then sec=(getGameTimer()-(state and state.started or 0))/1000 end
+    local T,S,n=track.T,track.S,track.n
+    if not classic and track.ready and T and n and n>0 and not muted then
+        local t=sec+delay[0]*.001
+        local lo,hi=0,n
+        while lo<hi do
+            local mid=math.floor((lo+hi+1)/2)
+            if T[mid]<=t then lo=mid else hi=mid-1 end
+        end
+        if lo<1 then return 0,0,0 end
+        local st=S[lo] or 1
+        return lo,st*math.max(0,1-(t-T[lo])/.30)^2,st
+    end
+    local per=muted and 60/tempo[0] or period
+    local x=(sec-originalOffset)/per
+    return math.floor(x),(1-x%1)^3,1
+end
+local clubFancy=true
+local function clubBasic(d,size,pw,p,now)
+    local V=ui.ImVec2
+    pw=pw*(menu[0] and .5 or 1)
+    d:AddRectFilled(V(0,0),size,rgba(.74,.8,.07,(.30+.06*p)*pw))
+    local age=now-clubS.flashAt
+    if clubFlash[0] and age<.075 and CL.flashPow[0]>0 then
+        local fa=.55*CL.flashPow[0]/100*pw*(1-age/.075)
+        local col
+        if CL.flashMode==1 then col=rgba(0,0,1,fa,true)
+        elseif CL.flashMode==2 then col=rgba(CL.flashHue[0]/360,.7,1,fa,true)
+        else col=rgba(clubS.hue,.25,1,fa) end
+        d:AddRectFilled(V(0,0),size,col)
+    end
+    return pw
+end
+local function clubFancyDraw(d,size,pw,p,now)
+    local V=ui.ImVec2
+    local jit=.78+.22*math.random()
+    local hue=clubS.hue
+    local tn=now*CL.speed[0]/100
+    local N=7
+    for i=1,N do
+        local ox=size.x*(i-.5)/N
+        local a=math.pi/2+math.sin(tn*(.65+.12*i)+i*1.7)*.8
+        local w=.05+.035*p
+        local L=size.y*1.6
+        local col=rgba(hue+i/N,.9,1,(.05+.15*p)*pw*jit)
+        local glow=rgba(hue+i/N,.8,1,(.025+.06*p)*pw*jit)
+        local w2=w*2.1
+        d:AddTriangleFilled(V(ox,-20),V(ox+math.cos(a-w2)*L,-20+math.sin(a-w2)*L),V(ox+math.cos(a+w2)*L,-20+math.sin(a+w2)*L),glow)
+        d:AddTriangleFilled(V(ox,-20),V(ox+math.cos(a-w)*L,-20+math.sin(a-w)*L),V(ox+math.cos(a+w)*L,-20+math.sin(a+w)*L),col)
+    end
+    for side=0,1 do
+        local ox=side*size.x
+        local dir=side==0 and 1 or -1
+        local a=-math.pi/2+dir*(.35+math.sin(tn*1.1+side*2)*.45)
+        local w=.06+.03*p
+        local L=size.y*1.5
+        local col=rgba(hue+.5+side*.2,.9,1,(.05+.12*p)*pw*jit)
+        d:AddTriangleFilled(V(ox,size.y+20),V(ox+math.cos(a-w)*L,size.y+20+math.sin(a-w)*L),V(ox+math.cos(a+w)*L,size.y+20+math.sin(a+w)*L),col)
+    end
+    -- лазерные веера сверху: тонкие яркие лучи расходятся из нескольких точек
+    local LS=CL.lasers[0]
+    local order=LS==1 and {1} or (LS==2 and {2,3} or (LS>=3 and {1,2,3} or {}))
+    local lp=CL.laserPow[0]/100
+    for _,fan in ipairs(order) do
+        local ox=size.x*(fan==1 and .5 or (fan==2 and .22 or .78))
+        local n=fan==1 and CL.laserN[0] or math.max(3,math.floor(CL.laserN[0]*.65))
+        if LS==2 then n=CL.laserN[0] end
+        local spread=(1.0+.45*math.sin(tn*.7+fan))*((fan==1 or LS==2) and 1 or .7)
+        local rot=math.sin(tn*.5+fan*1.9)*.28
+        local L=size.y*1.7
+        for i=1,n do
+            local a=math.pi/2+rot+(i-(n+1)/2)/n*spread
+            local ex,ey=ox+math.cos(a)*L,-12+math.sin(a)*L
+            local h=hue+i/n*.55+fan*.13
+            d:AddLine(V(ox,-12),V(ex,ey),rgba(h,.85,1,(.10+.10*p)*pw*jit*lp),5)
+            d:AddLine(V(ox,-12),V(ex,ey),rgba(h,.55,1,(.55+.35*p)*pw*jit*lp),1.6)
+        end
+    end
+    local top=rgba(hue,.9,1,.28*(.35+p)*pw)
+    local topT=rgba(hue,.9,1,0)
+    d:AddRectFilledMultiColor(V(0,0),V(size.x,size.y*.35),top,top,topT,topT)
+    local bot=rgba(hue+.5,.9,1,.22*(.35+p)*pw)
+    local botT=rgba(hue+.5,.9,1,0)
+    d:AddRectFilledMultiColor(V(0,size.y*.65),V(size.x,size.y),botT,botT,bot,bot)
+    local edge=rgba(.74,.8,.03,.45*pw)
+    local edgeT=rgba(.74,.8,.03,0)
+    d:AddRectFilledMultiColor(V(0,0),V(size.x*.18,size.y),edge,edgeT,edgeT,edge)
+    d:AddRectFilledMultiColor(V(size.x*.82,0),V(size.x,size.y),edgeT,edge,edge,edgeT)
+    if CL.fog[0] then
+        -- дымка по всему экрану: чуть затягивает картинку, к низу гуще
+        local hz=rgba(hue+.1,.55,.9,.12*pw*(.7+.5*p))
+        local hzT=rgba(hue+.1,.55,.9,.03*pw)
+        d:AddRectFilledMultiColor(V(0,0),size,hzT,hzT,hz,hz)
+        -- облака: мягкие пятна из колец без резких краёв, плывут и вспухают на ударе
+        for i=1,12 do
+            local bx=size.x*(((i*.137+tn*.015*(i%2==0 and 1 or -1))%1.3)-.15)
+            local by=size.y*(.42+.42*((i*.373)%1))+math.sin(tn*.3+i)*size.y*.03
+            local R=size.y*(.30+.12*((i*.29)%1))*(1+.15*p)
+            local cc=hue+i*.03
+            for k=1,7 do
+                d:AddCircleFilled(V(bx,by),R*(1-(k-1)*.13),rgba(cc,.5,1,.013*pw*(.6+.8*p)),20)
+            end
+        end
+        -- плотный слой у пола: волнистый, верхний край тает
+        local COLS=40
+        local cw=size.x/COLS
+        for layer=1,3 do
+            local sp=tn*(.10+.05*layer)*(layer%2==0 and -1 or 1)
+            local base=.26+.08*layer+.12*p
+            local a0=(.22-.03*layer)*(.55+.45*p)*pw
+            local col=rgba(hue+layer*.07,.45,.95,a0)
+            local colT=rgba(hue+layer*.07,.45,.95,0)
+            for c=0,COLS-1 do
+                local x0=c*cw
+                local u=c/COLS*6.28
+                local h=base+.07*math.sin(u*1.3+sp*6.28+layer)+.05*math.sin(u*2.9-sp*9+layer*2)
+                d:AddRectFilledMultiColor(V(x0,size.y*(1-h)),V(x0+cw+1,size.y),colT,colT,col,col)
+            end
+        end
+    end
+    if CL.ball[0] then
+        -- зеркальный шар: бегающие по всему экрану блики (самого шара не видно)
+        local cx,cy=size.x*.5,size.y*.42
+        for i=1,44 do
+            local dir=(i%2==0) and 1 or -1
+            local ang=tn*.32*dir+i*2.399
+            local rr=size.y*(.06+.95*((i*.618)%1))
+            local px,py=cx+math.cos(ang)*rr*1.55,cy+math.sin(ang)*rr*.95
+            if px>0 and px<size.x and py>0 and py<size.y then
+                local tw=.5+.5*math.sin(tn*3+i*1.3)
+                local rad=size.y*(.004+.005*((i*.37)%1))*(1+.9*p)
+                local c1=rgba(hue+i*.045,.45,1,(.35+.5*p)*pw*tw)
+                d:AddCircleFilled(V(px,py),rad*2.6,rgba(hue+i*.045,.5,1,.07*pw*tw),12)
+                d:AddCircleFilled(V(px,py),rad,c1,10)
+                if p>.25 and i%3==0 then
+                    local g=rad*(3+5*p)
+                    d:AddLine(V(px-g,py),V(px+g,py),c1,1)
+                    d:AddLine(V(px,py-g),V(px,py+g),c1,1)
+                end
+            end
+        end
+    end
+    local r=size.y*(.10+.12*p)
+    d:AddCircleFilled(V(size.x*.06,size.y*.1),r,rgba(hue+.15,.9,1,.12*pw*jit),28)
+    d:AddCircleFilled(V(size.x*.94,size.y*.1),r,rgba(hue+.6,.9,1,.12*pw*jit),28)
+end
+local clubFrame=ui.OnFrame(function()
+    return club and state~=nil and focused and not isPauseMenuActive() and not isGamePaused()
+end,function()
+    local size=ui.GetIO().DisplaySize
+    local d=ui.GetForegroundDrawList()
+    local now=getGameTimer()/1000
+    local pw=clubPower[0]/100
+    if CL.style==2 then clubS.hue=(now*.045*CL.speed[0]/100)%1 end
+    local ok,k,p,str=pcall(clubPulse)
+    if not ok then k,p,str=0,0,0 end
+    if k~=clubS.k then
+        clubS.k=k
+        clubS.beatAt=now
+        if CL.style~=2 then clubS.hue=(clubS.hue+.09+math.random()*.07)%1 end
+        if clubFlash[0] and (str or 0)>=.5 and now-clubS.flashAt>.2 and k%CL.flashEvery[0]==0 then clubS.flashAt=now end
+    end
+    pw=clubBasic(d,size,pw,p or 0,now)
+    if clubFancy then
+        local okD,err=pcall(clubFancyDraw,d,size,pw,p or 0,now)
+        if not okD then
+            clubFancy=false
+            print('[DealerBounce] club effects: '..tostring(err))
+        end
+    end
+end)
+clubFrame.HideCursor=true
+clubFrame.LockPlayer=false
+
 addEventHandler('onWindowMessage',function(msg,k)
     if msg==8 then
         focused=false
@@ -6028,22 +6477,43 @@ addEventHandler('onWindowMessage',function(msg,k)
         syncBeat(false)
     end
 end)
+-- Если режим был включён и его сорвало не пользователем (реконнект, ошибка),
+-- он сам включится снова и продолжит трек с того же места.
+local resume,resumeFails,resumeSeek
+local function scheduleResume(pos)
+    resumeFails=(resumeFails or 0)+1
+    if resumeFails>3 then resume=nil;return end
+    resume={at=getGameTimer()+2000,pos=pos}
+end
 local function reset()
+    local was=state~=nil
+    local pos=was and trackTimes() or nil
     restore()
     spectating=false
+    if was then scheduleResume(pos) end
 end
 events.onInitGame=reset
 events.onConnectionLost=reset
 events.onConnectionClosed=reset
-events.onSendSpawn=reset
+-- Смерть, респавн и телепорт режим не выключают: прыжки встают на паузу, музыка играет дальше.
+function events.onSendSpawn()
+    spectating=false
+    if state then state.cursor=nil;state.returning=true;state.lastK=nil end
+end
 function events.onTogglePlayerSpectating(on)
     spectating=on==true or on==1
     clean(state)
 end
 local function update(s)
     clean(s)
-    if not sampIsLocalPlayerSpawned() then restore();return end
+    if not sampIsLocalPlayerSpawned() then s.cursor=nil;s.returning=true;return end
     local now=getGameTimer()
+    if now-s.started>15000 then resumeFails=0 end
+    if resumeSeek and stream and not analysis and not dl then
+        local pos=resumeSeek
+        resumeSeek=nil
+        pcall(seekTo,pos)
+    end
     local focus=focused and not isPauseMenuActive() and not isGamePaused()
     if stream then
         if not focus and not s.paused and audio.BASS_ChannelIsActive(stream)==1 then
@@ -6093,7 +6563,7 @@ local function run()
     if pending then
         local action=pending
         pending=nil
-        if action=='off' then restore();notice('Bounce выключен')
+        if action=='off' then resume=nil;resumeSeek=nil;restore();notice('Bounce выключен')
         else start() end
     end
     if state then update(state) end
@@ -6118,12 +6588,23 @@ function M.main()
             if not ok then dl=nil;print('[DealerBounce] Download: '..tostring(err)) end
         end
         if changedAt and (not menu[0] or getGameTimer()-changedAt>=450) then saveSettings() end
+        if resume and not state and not pending and getGameTimer()>=resume.at then
+            if sampIsLocalPlayerSpawned() then
+                resumeSeek=resume.pos
+                resume=nil
+                pending='on'
+            elseif getGameTimer()-resume.at>180000 then resume=nil end
+        end
         if pending or state then
             local ok,err=pcall(run)
             if not ok then
                 print('[DealerBounce] '..tostring(err))
+                local posErr=trackTimes()
                 restore()
                 local reason=tostring(err)
+                if not (reason:find('Unsupported',1,true) or reason:find('DealerModels45',1,true) or reason:find('missing',1,true)) then
+                    scheduleResume(posErr)
+                end
                 notice(reason:find('Unsupported GTA',1,true) and 'Нужна GTA SA 1.0 US (32 бит). См. moonloader.log' or
                     (reason:find('DealerModels45',1,true) and 'Не загружен DealerModels45.dll. Переустанови основную Helpa' or 'Ошибка прыжков. Проверь moonloader.log'))
             end
@@ -6540,6 +7021,7 @@ function M.onExitScript()
 end
 M.menu=menu
 M.open=function() menu[0]=true end
+M.isGuest=function() return party~=nil and party.role=='guest' end
 end)
 
 -- One source for the module pages and the full command reference.

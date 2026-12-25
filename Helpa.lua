@@ -1,4 +1,4 @@
--- HELPA-BUILD 251
+-- HELPA-BUILD 253
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -7109,8 +7109,42 @@ do
         return 'default'
     end
     local api={}
+    -- Все настройки дискотеки одной строкой: ведущий отправляет, гость применяет.
+    function api.pack()
+        local function c8(x) return math.floor(math.max(0,math.min(1,x))*255+.5) end
+        return table.concat({shake[0],club and 1 or 0,clubPower[0],clubFlash[0] and 1 or 0,CL.speed[0],
+            CL.ball[0] and 1 or 0,CL.fog[0] and 1 or 0,CL.lasers[0],CL.laserN[0],CL.laserPow[0],
+            CL.flashPow[0],CL.flashEvery[0],
+            c8(CL.lightCol[0]),c8(CL.lightCol[1]),c8(CL.lightCol[2]),
+            c8(CL.flashCol[0]),c8(CL.flashCol[1]),c8(CL.flashCol[2])},',')
+    end
+    function api.applyExtra(str)
+        local v={}
+        for x in (str..','):gmatch('([^,]*),') do v[#v+1]=tonumber(x) end
+        if #v<18 then return end
+        local function rng(x,lo,hi) return x and x>=lo and x<=hi and math.floor(x) or nil end
+        local n
+        n=rng(v[1],0,100); if n then shake[0]=n end
+        club=v[2]==1
+        n=rng(v[3],0,100); if n then clubPower[0]=n end
+        clubFlash[0]=v[4]==1
+        n=rng(v[5],10,300); if n then CL.speed[0]=n end
+        CL.ball[0]=v[6]==1
+        CL.fog[0]=v[7]==1
+        n=rng(v[8],0,3); if n then CL.lasers[0]=n end
+        n=rng(v[9],3,24); if n then CL.laserN[0]=n end
+        n=rng(v[10],10,200); if n then CL.laserPow[0]=n end
+        n=rng(v[11],0,100); if n then CL.flashPow[0]=n end
+        n=rng(v[12],1,8); if n then CL.flashEvery[0]=n end
+        for i=0,2 do
+            local a,b=rng(v[13+i],0,255),rng(v[16+i],0,255)
+            if a then CL.lightCol[i]=a/255 end
+            if b then CL.flashCol[i]=b/255 end
+        end
+        lightHue()
+    end
     function api.get()
-        local g={enabled=M.enabled(),source=source(),up=up[0],down=down[0],group=jumpGroup,classic=classic,silent=silent}
+        local g={enabled=M.enabled(),source=source(),up=up[0],down=down[0],group=jumpGroup,classic=classic,silent=silent,extra=api.pack()}
         if stream and audio and not dl and not analysis and state and not state.mute then
             g.pos=tonumber(audio.BASS_ChannelBytes2Seconds(stream,audio.BASS_ChannelGetPosition(stream,0)))
             g.len=tonumber(audio.BASS_ChannelBytes2Seconds(stream,audio.BASS_ChannelGetLength(stream,0)))
@@ -7142,6 +7176,7 @@ do
     function api.restore(b)
         local stillOn=M.enabled()
         api.apply(b.up,b.down,b.group,b.classic)
+        if b.extra then api.applyExtra(b.extra) end
         if b.source=='default' then useDefault(true) else useSource(b.source,true) end
         if b.silent then playMode(true) end
         if not b.enabled or not stillOn then pending='off' end
@@ -7272,6 +7307,7 @@ local accept=true
 local hasSocket,socket=pcall(require,'socket.core')
 local sock,state,rx,tx,myNick,server,pingAt,lastRead=nil,'off','','','','',0,0
 local retryAt=0
+local watchAt
 local invite          -- входящее приглашение
 local party           -- {role='host'|'guest',sid,host,guests,backup}
 local invited={}      -- ник -> время отправки
@@ -7299,12 +7335,15 @@ local function packet(head,body)
 end
 local function drop()
     if sock then pcall(sock.close,sock) end
+    print('[DanceSync] connection closed (was '..tostring(state)..'), retry in 10 s')
     sock,state,rx,tx=nil,'off','',''
     retryAt=clock()+10
 end
 local function topic(nick) return ROOT..server..'/'..nick end
 local function send(nick,...)
     if state~='ready' then return end
+    local k=...
+    if k~='png' and k~='pos' then print('[DanceSync] send '..tostring(k)..' -> '..nick) end
     tx=tx..packet(0x30,str(topic(nick))..table.concat({...},'|'))
 end
 local function connect()
@@ -7313,6 +7352,7 @@ local function connect()
     local ip,port=sampGetCurrentServerAddress()
     myNick=sampGetPlayerNickname(id)
     server=(tostring(ip)..'_'..tostring(port)):gsub('[^%w%._%-]','')
+    print('[DanceSync] connecting as '..myNick..' on '..server)
     sock=socket.tcp()
     sock:settimeout(0)
     sock:connect(HOST,PORT)
@@ -7355,6 +7395,7 @@ local function pump()
             if body:byte(2)~=0 then drop();return end
             tx=tx..packet(0x82,string.char(0,1)..str(topic(myNick))..string.char(0))
             state='ready'
+            print('[DanceSync] ready, listening for '..myNick)
         elseif kind==3 and #body>=2 then
             local tl=body:byte(1)*256+body:byte(2)
             local ok,e=pcall(onMessage,body:sub(3+tl))
@@ -7418,6 +7459,7 @@ onMessage=function(msg)
     local f={}
     for part in (msg..'|'):gmatch('([^|]*)|') do f[#f+1]=part end
     local kind,from,sid=f[1],f[2],f[3]
+    if kind~='png' and kind~='pos' then print('[DanceSync] got '..tostring(kind)..' from '..tostring(from)) end
     if not sid or #from>24 or not from:match('^[%w_%.%[%]%(%)%$@=]+$') then return end
     local p=party
     if kind=='inv' then
@@ -7443,7 +7485,7 @@ onMessage=function(msg)
             local g=d and d.get()
             if g and validSource(g.source) then
                 send(from,'pos',myNick,sid,f[4] or '',g.source,g.pos and ('%.3f'):format(g.pos) or '-',
-                    g.up,g.down,g.group,g.classic and 1 or 0)
+                    g.up,g.down,g.group,g.classic and 1 or 0,g.extra or '')
             end
         end
     elseif from==p.host then
@@ -7458,6 +7500,7 @@ onMessage=function(msg)
             p.seen=clock()
             if src~=p.source then p.source=src;d.play(src) end
             d.apply(a,b,g,f[10]=='1')
+            if d.applyExtra and f[11] and f[11]~='' then d.applyExtra(f[11]) end
             local rtt=clock()-t0
             local me=d.get()
             if not pos or not me.pos or me.source~=src or rtt<0 or rtt>1.5 then return end
@@ -7487,7 +7530,7 @@ local function tick()
     if p.role=='guest' then
         if now-p.seen>45 then say('Связь с '..p.host..' потеряна');leave(true)
         elseif now>=p.ping then
-            p.ping=now+(now-p.started<15 and .7 or 2.5)
+            p.ping=now+(now-p.started<15 and .7 or 1.2)
             send(p.host,'png',myNick,p.sid,('%.4f'):format(now))
         end
     else
@@ -7592,7 +7635,23 @@ function M.main()
         if sampIsLocalPlayerSpawned() then
             if state=='off' then
                 if clock()>=retryAt then connect() end
-            else pump() end
+            else
+                pump()
+                -- Сменился сервер или ник: старая подписка больше не подходит, подключаемся заново.
+                if clock()>=(watchAt or 0) then
+                    watchAt=clock()+1
+                    local ok,id=sampGetPlayerIdByCharHandle(PLAYER_PED)
+                    if ok then
+                        local ip,port=sampGetCurrentServerAddress()
+                        local key=(tostring(ip)..'_'..tostring(port)):gsub('[^%w%._%-]','')
+                        if sampGetPlayerNickname(id)~=myNick or key~=server then
+                            print('[DanceSync] server or nick changed, reconnecting')
+                            drop()
+                            retryAt=0
+                        end
+                    end
+                end
+            end
             tick()
             if menu[0] then refreshPlayers() end
         end
@@ -10309,6 +10368,7 @@ local function say(text) sampAddChatMessage(u8:decode('[HelpaCall] ' .. text), 0
 local memory = require 'memory'
 local shift = 0 -- поправка по высоте, меняется командой /hcally
 local on = true
+local debugMode = false
 function M.enabled() return on end
 function M.toggle() on = not on end
 
@@ -10321,14 +10381,21 @@ local function hovered()
     local x, y = getCursorPos()
     local _, height = getScreenResolution()
     local k = height / 1080
+    -- Реальное число строк чата. Раньше число принудительно ставилось 10..20,
+    -- поэтому при другом размере страницы строки сдвигались и брался чужой ник.
     local page = memory.getint32(sampGetChatInfoPtr())
-    if page < 10 or page > 20 then page = 10 end
+    if page < 1 or page > 60 then return end
     local row = math.floor((y - shift - 9 * k) / (25 * k)) + 1
     if x < 40 * k or x > 1200 * k or row < 1 or row > page then return end
-    local text, prefix = sampGetChatString(99 - page + row)
+    local entry = 99 - page + row
+    local text, prefix = sampGetChatString(entry)
     local line = ((prefix or '') .. ' ' .. (text or '')):gsub('{%x%x%x%x%x%x}', '')
-    local nick, pid = line:match('([%a]+_[%a]+)%s*%[(%d+)%]')
-    return nick, pid, x, y
+    -- Ник: Имя_Фамилия[ID]; допускаем пробел, цифры и нижнее подчёркивание в имени.
+    local nick, pid = line:match('([%w]+_[%w_]+)%s*%[(%d+)%]')
+    if debugMode then
+        print(('[HelpaCall] page=%d row=%d entry=%d y=%d | %s'):format(page, row, entry, y, line:sub(1, 90)))
+    end
+    return nick, pid, x, y, row, k
 end
 
 local function call(nick, pid)
@@ -10363,6 +10430,10 @@ function M.events.onShowDialog(_, _, _, _, _, text) answer(text) end
 function M.main()
     while not isSampAvailable() do wait(100) end
     local font = renderCreateFont('Arial', 10, 5)
+    register('hcalld', function()
+        debugMode = not debugMode
+        say('Отладка строк чата: ' .. (debugMode and 'включена, смотри консоль' or 'выключена'))
+    end)
     register('hcally', function(arg)
         shift = tonumber(arg) or 0
         say('Поправка по высоте: ' .. shift)
@@ -10371,8 +10442,10 @@ function M.main()
     while true do
         wait(0)
         if on and not H.open[0] and chatOpen() then
-            local nick, pid, x, y = hovered()
+            local nick, pid, x, y, row, k = hovered()
             if nick then
+                -- подсветка выбранной строки: видно, какую именно строку чата поймал скрипт
+                pcall(renderDrawBox, 40 * k, shift + 9 * k + (row - 1) * 25 * k, 1160 * k, 25 * k, 0x227BE0AD)
                 renderFontDrawText(font, u8:decode('Позвонить: ') .. nick .. ' [' .. pid .. ']', x + 18, y + 4, 0xFF7BE0AD)
                 if wasKeyPressed(0x01) then call(nick, pid) end
             end

@@ -1,4 +1,4 @@
--- HELPA-BUILD 253
+-- HELPA-BUILD 256
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -7298,16 +7298,20 @@ end)
 H.include('DanceSync',function(M,sampRegisterChatCommand)
 local ui=require 'mimgui'
 local ffi=require 'ffi'
-local HOST,PORT='broker.emqx.io',1883
+-- Несколько публичных брокеров сразу: достаточно, чтобы работал любой один.
+-- Сообщения отправляются во все, приём идёт со всех (дубликаты отсеиваются).
+local BROKERS={{'broker.emqx.io',1883},{'broker.hivemq.com',1883},{'test.mosquitto.org',1883}}
 local ROOT='helpa-dance/v1/'
 local offFile=getWorkingDirectory()..'\\config\\HelpaDanceOff.txt'
 local menu,popup=ui.new.bool(false),ui.new.bool(false)
 local filter=ui.new.char[32]()
 local accept=true
 local hasSocket,socket=pcall(require,'socket.core')
-local sock,state,rx,tx,myNick,server,pingAt,lastRead=nil,'off','','','','',0,0
-local retryAt=0
+local state,myNick,server='off','',''
+local conns={}
+for i,b in ipairs(BROKERS) do conns[i]={host=b[1],port=b[2],st='off',rx='',tx='',sock=nil,pingAt=0,lastRead=0,retryAt=0} end
 local watchAt
+local seenMsg={}
 local invite          -- входящее приглашение
 local party           -- {role='host'|'guest',sid,host,guests,backup}
 local invited={}      -- ник -> время отправки
@@ -7333,77 +7337,103 @@ local function packet(head,body)
     until n==0
     return string.char(head)..len..body
 end
-local function drop()
-    if sock then pcall(sock.close,sock) end
-    print('[DanceSync] connection closed (was '..tostring(state)..'), retry in 10 s')
-    sock,state,rx,tx=nil,'off','',''
-    retryAt=clock()+10
+local function updateState()
+    local any,busy=false,false
+    for _,c in ipairs(conns) do
+        if c.st=='ready' then any=true elseif c.st~='off' then busy=true end
+    end
+    state=any and 'ready' or (busy and 'connecting' or 'off')
 end
+local function readyCount()
+    local n=0
+    for _,c in ipairs(conns) do if c.st=='ready' then n=n+1 end end
+    return n
+end
+local function drop(c)
+    if c.sock then pcall(c.sock.close,c.sock) end
+    print('[DanceSync] '..c.host..' closed (was '..tostring(c.st)..'), retry in 10 s')
+    c.sock,c.st,c.rx,c.tx=nil,'off','',''
+    c.retryAt=clock()+10
+    updateState()
+end
+local function dropAll() for _,c in ipairs(conns) do if c.st~='off' then drop(c) end end end
 local function topic(nick) return ROOT..server..'/'..nick end
 local function send(nick,...)
     if state~='ready' then return end
     local k=...
-    if k~='png' and k~='pos' then print('[DanceSync] send '..tostring(k)..' -> '..nick) end
-    tx=tx..packet(0x30,str(topic(nick))..table.concat({...},'|'))
+    if k~='png' and k~='pos' then print('[DanceSync] send '..tostring(k)..' -> '..nick..' via '..readyCount()..' broker(s)') end
+    local pk=packet(0x30,str(topic(nick))..table.concat({...},'|'))
+    for _,c in ipairs(conns) do
+        if c.st=='ready' then c.tx=c.tx..pk end
+    end
 end
-local function connect()
+local function identity()
     local ok,id=sampGetPlayerIdByCharHandle(PLAYER_PED)
     if not ok then return end
     local ip,port=sampGetCurrentServerAddress()
-    myNick=sampGetPlayerNickname(id)
-    server=(tostring(ip)..'_'..tostring(port)):gsub('[^%w%._%-]','')
-    print('[DanceSync] connecting as '..myNick..' on '..server)
-    sock=socket.tcp()
-    sock:settimeout(0)
-    sock:connect(HOST,PORT)
-    state,retryAt='connecting',clock()+10
+    local key=(tostring(ip)..'_'..tostring(port)):gsub('[^%w%._%-]','')
+    return sampGetPlayerNickname(id),key
+end
+local function connect(c)
+    local nick,key=identity()
+    if not nick then return end
+    myNick,server=nick,key
+    c.sock=socket.tcp()
+    c.sock:settimeout(0)
+    c.sock:connect(c.host,c.port)
+    c.st,c.retryAt='connecting',clock()+10
+    print('[DanceSync] connecting to '..c.host..' as '..myNick..' on '..server)
+    updateState()
 end
 local onMessage
-local function pump()
-    if state=='connecting' then
-        local _,w=socket.select(nil,{sock},0)
+local function pump(c)
+    if c.st=='connecting' then
+        local _,w=socket.select(nil,{c.sock},0)
         if w and w[1] then
             local cid=('hd%d%d'):format(os.time(),math.random(1000,9999))
-            tx=packet(0x10,str('MQTT')..string.char(4,2,0,60)..str(cid))
-            state,lastRead,pingAt='hello',clock(),clock()+25
-        elseif clock()>retryAt then drop() end
-        if state=='connecting' or state=='off' then return end
+            c.tx=packet(0x10,str('MQTT')..string.char(4,2,0,60)..str(cid))
+            c.st,c.lastRead,c.pingAt='hello',clock(),clock()+25
+        elseif clock()>c.retryAt then drop(c) end
+        if c.st=='connecting' or c.st=='off' then return end
+    elseif c.st=='hello' and clock()>c.retryAt then
+        drop(c);return
     end
-    if #tx>0 then
-        local sent,err,part=sock:send(tx)
+    if #c.tx>0 then
+        local sent,err,part=c.sock:send(c.tx)
         sent=sent or part or 0
-        tx=tx:sub(sent+1)
-        if err and err~='timeout' then drop();return end
+        c.tx=c.tx:sub(sent+1)
+        if err and err~='timeout' then drop(c);return end
     end
-    local data,err,part=sock:receive(4096)
+    local data,err,part=c.sock:receive(4096)
     data=data or part
-    if data and #data>0 then rx,lastRead=rx..data,clock()
-    elseif err=='closed' then drop();return end
-    while #rx>=2 do
+    if data and #data>0 then c.rx,c.lastRead=c.rx..data,clock()
+    elseif err=='closed' then drop(c);return end
+    while #c.rx>=2 do
         local n,mul,i,done=0,1,2,false
-        while i<=#rx and i<=5 do
-            local b=rx:byte(i)
+        while i<=#c.rx and i<=5 do
+            local b=c.rx:byte(i)
             n=n+(b%128)*mul
             mul,i=mul*128,i+1
             if b<128 then done=true;break end
         end
-        if n>8192 then drop();return end
-        if not done or #rx<i-1+n then break end
-        local kind,body=math.floor(rx:byte(1)/16),rx:sub(i,i-1+n)
-        rx=rx:sub(i+n)
+        if n>8192 then drop(c);return end
+        if not done or #c.rx<i-1+n then break end
+        local kind,body=math.floor(c.rx:byte(1)/16),c.rx:sub(i,i-1+n)
+        c.rx=c.rx:sub(i+n)
         if kind==2 then
-            if body:byte(2)~=0 then drop();return end
-            tx=tx..packet(0x82,string.char(0,1)..str(topic(myNick))..string.char(0))
-            state='ready'
-            print('[DanceSync] ready, listening for '..myNick)
+            if body:byte(2)~=0 then drop(c);return end
+            c.tx=c.tx..packet(0x82,string.char(0,1)..str(topic(myNick))..string.char(0))
+            c.st='ready'
+            updateState()
+            print('[DanceSync] ready via '..c.host..', listening for '..myNick)
         elseif kind==3 and #body>=2 then
             local tl=body:byte(1)*256+body:byte(2)
             local ok,e=pcall(onMessage,body:sub(3+tl))
             if not ok then print('[DanceSync] '..tostring(e)) end
         end
     end
-    if clock()>pingAt then pingAt=clock()+25;tx=tx..string.char(0xC0,0) end
-    if clock()-lastRead>60 then drop() end
+    if clock()>c.pingAt then c.pingAt=clock()+25;c.tx=c.tx..string.char(0xC0,0) end
+    if clock()-c.lastRead>60 then drop(c) end
 end
 
 -- ---------- компания ----------
@@ -7459,7 +7489,15 @@ onMessage=function(msg)
     local f={}
     for part in (msg..'|'):gmatch('([^|]*)|') do f[#f+1]=part end
     local kind,from,sid=f[1],f[2],f[3]
-    if kind~='png' and kind~='pos' then print('[DanceSync] got '..tostring(kind)..' from '..tostring(from)) end
+    if kind~='png' and kind~='pos' then
+        -- Одно и то же сообщение может прийти сразу с нескольких брокеров.
+        local key=tostring(kind)..'|'..tostring(from)..'|'..tostring(sid)
+        local now=clock()
+        if seenMsg[key] and now-seenMsg[key]<8 then return end
+        seenMsg[key]=now
+        for k,t in pairs(seenMsg) do if now-t>30 then seenMsg[k]=nil end end
+        print('[DanceSync] got '..tostring(kind)..' from '..tostring(from))
+    end
     if not sid or #from>24 or not from:match('^[%w_%.%[%]%(%)%$@=]+$') then return end
     local p=party
     if kind=='inv' then
@@ -7574,7 +7612,7 @@ ui.OnFrame(function() return menu[0] and not isPauseMenuActive() end,function()
     local screen=ui.GetIO().DisplaySize
     ui.SetNextWindowPos(V(screen.x*.4,screen.y*.5),ui.Cond.FirstUseEver,V(.5,.5))
     ui.Begin('Танец вместе##helpadance',menu,ui.WindowFlags.AlwaysAutoResize)
-    ui.TextUnformatted(state=='ready' and 'Связь есть' or 'Подключаюсь...')
+    ui.TextUnformatted(state=='ready' and ('Связь есть  (каналов: '..readyCount()..' из '..#conns..')') or 'Подключаюсь...')
     if ui.Button(accept and 'Приглашения: принимаю' or 'Приглашения: выключены',V(320,28)) then setAccept(not accept) end
     if party then
         if party.role=='host' then
@@ -7633,23 +7671,20 @@ function M.main()
     while true do
         wait((party or menu[0] or invite) and 0 or 100)
         if sampIsLocalPlayerSpawned() then
-            if state=='off' then
-                if clock()>=retryAt then connect() end
-            else
-                pump()
-                -- Сменился сервер или ник: старая подписка больше не подходит, подключаемся заново.
-                if clock()>=(watchAt or 0) then
-                    watchAt=clock()+1
-                    local ok,id=sampGetPlayerIdByCharHandle(PLAYER_PED)
-                    if ok then
-                        local ip,port=sampGetCurrentServerAddress()
-                        local key=(tostring(ip)..'_'..tostring(port)):gsub('[^%w%._%-]','')
-                        if sampGetPlayerNickname(id)~=myNick or key~=server then
-                            print('[DanceSync] server or nick changed, reconnecting')
-                            drop()
-                            retryAt=0
-                        end
-                    end
+            for _,c in ipairs(conns) do
+                if c.st=='off' then
+                    if clock()>=c.retryAt then connect(c) end
+                else pump(c) end
+            end
+            updateState()
+            -- Сменился сервер или ник: старая подписка больше не подходит, подключаемся заново.
+            if state~='off' and clock()>=(watchAt or 0) then
+                watchAt=clock()+1
+                local nick,key=identity()
+                if nick and (nick~=myNick or key~=server) then
+                    print('[DanceSync] server or nick changed, reconnecting')
+                    dropAll()
+                    for _,c in ipairs(conns) do c.retryAt=0 end
                 end
             end
             tick()
@@ -7663,9 +7698,11 @@ function M.onExitScript()
             for nick in pairs(party.guests) do send(nick,'bye',myNick,party.sid) end
         else send(party.host,'bye',myNick,party.sid) end
         party=nil
-        pcall(sock.send,sock,tx)
+        for _,c in ipairs(conns) do
+            if c.st=='ready' then pcall(c.sock.send,c.sock,c.tx) end
+        end
     end
-    drop()
+    dropAll()
 end
 M.menu=menu
 M.open=function() menu[0]=true end
@@ -10362,8 +10399,36 @@ H.include('ChatCall',function(M,register)
 local encoding = require 'encoding'
 local u8 = encoding.UTF8
 
+local ui = require 'mimgui'
 local pending
 local function say(text) sampAddChatMessage(u8:decode('[HelpaCall] ' .. text), 0x7BE0AD) end
+-- Чат Arizona рисуется отдельным веб-окном: его прокрутку и фильтры вкладок скрипт не видит,
+-- поэтому по положению мыши строку определить нельзя. Вместо этого запоминаем ники из
+-- приходящих сообщений и показываем их списком: нажал на ник, и звонок пошёл.
+local recent = {}
+local function remember(text)
+    local plain = (text or ''):gsub('{%x%x%x%x%x%x}', '')
+    for nick, pid in plain:gmatch('([%w]+_[%w_]+)%s*%[(%d+)%]') do
+        for i = #recent, 1, -1 do
+            if recent[i].nick == nick then table.remove(recent, i) end
+        end
+        recent[#recent + 1] = { nick = nick, id = pid }
+        if #recent > 40 then table.remove(recent, 1) end
+    end
+end
+local seeded
+local function seed()
+    if seeded then return end
+    seeded = true
+    for i = 99 - 40, 99 do
+        local text, prefix = sampGetChatString(i)
+        if text and text ~= '' then remember((prefix or '') .. ' ' .. text) end
+    end
+end
+local rows = 9 -- видимых строк чата (команда /hcallr N)
+local hoverMode = true -- звонок по строке чата под мышью
+local listMode = false -- запасной список ников слева (команда /hcalll)
+local rmb -- правый клик: пока открыто меню чата, подсказку и звонок отключаем
 
 local memory = require 'memory'
 local shift = 0 -- поправка по высоте, меняется командой /hcally
@@ -10381,10 +10446,9 @@ local function hovered()
     local x, y = getCursorPos()
     local _, height = getScreenResolution()
     local k = height / 1080
-    -- Реальное число строк чата. Раньше число принудительно ставилось 10..20,
-    -- поэтому при другом размере страницы строки сдвигались и брался чужой ник.
-    local page = memory.getint32(sampGetChatInfoPtr())
-    if page < 1 or page > 60 then return end
+    -- На экране видно ровно столько строк, сколько помещается над полем ввода (9),
+    -- хотя в памяти SA-MP страница хранит 10. Нижняя строка всегда самая новая (запись 99).
+    local page = rows
     local row = math.floor((y - shift - 9 * k) / (25 * k)) + 1
     if x < 40 * k or x > 1200 * k or row < 1 or row > page then return end
     local entry = 99 - page + row
@@ -10424,15 +10488,52 @@ local function answer(text)
     end)
 end
 
-function M.events.onServerMessage(_, text) answer(text) end
+function M.events.onServerMessage(_, text) remember(text); answer(text) end
 function M.events.onShowDialog(_, _, _, _, _, text) answer(text) end
+
+local callFrame = ui.OnFrame(function()
+    return listMode and on and not H.open[0] and chatOpen() and not isPauseMenuActive()
+end, function()
+    seed()
+    local V = ui.ImVec2
+    local sw, sh = getScreenResolution()
+    ui.SetNextWindowPos(V(sw * .012, sh * .34), ui.Cond.Always)
+    ui.Begin('Позвонить##helpacall', nil, ui.WindowFlags.AlwaysAutoResize + ui.WindowFlags.NoCollapse
+        + ui.WindowFlags.NoSavedSettings + ui.WindowFlags.NoFocusOnAppearing)
+    local shown = 0
+    local _, myId = sampGetPlayerIdByCharHandle(PLAYER_PED)
+    for i = #recent, 1, -1 do
+        local r = recent[i]
+        if tonumber(r.id) ~= myId then
+            shown = shown + 1
+            if ui.Button(r.nick .. '  [' .. r.id .. ']##call' .. i, V(250, 26)) then call(r.nick, r.id) end
+            if shown >= 8 then break end
+        end
+    end
+    if shown == 0 then ui.TextUnformatted('Ников пока нет. Они появятся из сообщений чата.') end
+    ui.End()
+end)
+callFrame.HideCursor = false
 
 function M.main()
     while not isSampAvailable() do wait(100) end
-    local font = renderCreateFont('Arial', 10, 5)
+    local font = renderCreateFont('Arial', 10, 5, 204)
     register('hcalld', function()
         debugMode = not debugMode
         say('Отладка строк чата: ' .. (debugMode and 'включена, смотри консоль' or 'выключена'))
+    end)
+    register('hcallh', function()
+        hoverMode = not hoverMode
+        say('Звонок по строке под мышью: ' .. (hoverMode and 'включён' or 'выключен'))
+    end)
+    register('hcallr', function(arg)
+        local n = tonumber(arg)
+        if n and n >= 3 and n <= 30 then rows = math.floor(n) end
+        say('Видимых строк чата: ' .. rows .. '  (меняй /hcallr N, если берётся строка выше или ниже)')
+    end)
+    register('hcalll', function()
+        listMode = not listMode
+        say('Список ников слева: ' .. (listMode and 'включён' or 'выключен'))
     end)
     register('hcally', function(arg)
         shift = tonumber(arg) or 0
@@ -10441,7 +10542,28 @@ function M.main()
     say('Звонок по клику готов: открой чат и наведи мышку на строку с ником')
     while true do
         wait(0)
-        if on and not H.open[0] and chatOpen() then
+        if not chatOpen() or H.open[0] or wasKeyPressed(0x1B) then rmb = nil end
+        local blocked = false
+        if rmb then
+            local mx, my = getCursorPos()
+            local _, hh = getScreenResolution()
+            local kk = hh / 1080
+            if wasKeyPressed(0x01) then
+                -- этот клик выбирает пункт меню чата, а не звонит
+                rmb = nil
+                blocked = true
+            elseif mx < rmb.x - 30 * kk or mx > rmb.x + 340 * kk or my < rmb.y - 30 * kk or my > rmb.y + 340 * kk then
+                rmb = nil
+            else
+                blocked = true
+            end
+        end
+        if chatOpen() and not H.open[0] and wasKeyPressed(0x02) then
+            local mx, my = getCursorPos()
+            rmb = { x = mx, y = my }
+            blocked = true
+        end
+        if hoverMode and not blocked and on and not H.open[0] and chatOpen() then
             local nick, pid, x, y, row, k = hovered()
             if nick then
                 -- подсветка выбранной строки: видно, какую именно строку чата поймал скрипт

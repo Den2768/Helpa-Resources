@@ -1,4 +1,4 @@
--- HELPA-BUILD 260
+-- HELPA-BUILD 261
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -9139,7 +9139,7 @@ local function navStar(key,on,width)
     return clicked
 end
 local function hiddenView()
-    heading('Скрытое')
+    heading('Скрытое.')
     local any=false
     local idx={}
     for i,p in ipairs(pages) do idx[p.id]=i end
@@ -9612,7 +9612,7 @@ local function renderPanel()
         local hc=0
         navLoad()
         for _ in pairs(NavL.hidden) do hc=hc+1 end
-        if button('Скрытое'..(hc>0 and ('  ('..hc..')') or '')..'###helpa_hidden',az and px(104) or px(128),NavL.showHidden) then NavL.showHidden=not NavL.showHidden end
+        if button('Скрытое.'..(hc>0 and ('  ('..hc..')') or '')..'###helpa_hidden',az and px(104) or px(128),NavL.showHidden) then NavL.showHidden=not NavL.showHidden end
         if az then
             ui.SameLine(w-px(43))
             local cp=ui.GetCursorScreenPos()

@@ -1,4 +1,4 @@
--- HELPA-BUILD 261
+-- HELPA-BUILD 259
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -9139,7 +9139,7 @@ local function navStar(key,on,width)
     return clicked
 end
 local function hiddenView()
-    heading('Скрытое.')
+    heading('Скрытое')
     local any=false
     local idx={}
     for i,p in ipairs(pages) do idx[p.id]=i end
@@ -9612,7 +9612,7 @@ local function renderPanel()
         local hc=0
         navLoad()
         for _ in pairs(NavL.hidden) do hc=hc+1 end
-        if button('Скрытое.'..(hc>0 and ('  ('..hc..')') or '')..'###helpa_hidden',az and px(104) or px(128),NavL.showHidden) then NavL.showHidden=not NavL.showHidden end
+        if button('Скрытое'..(hc>0 and ('  ('..hc..')') or '')..'###helpa_hidden',az and px(104) or px(128),NavL.showHidden) then NavL.showHidden=not NavL.showHidden end
         if az then
             ui.SameLine(w-px(43))
             local cp=ui.GetCursorScreenPos()
@@ -10803,72 +10803,11 @@ function main()
     registerExtra(H.modules.PayDayReminder,'hpay',shortToggle(H.modules.PayDayReminder,'PayDay'))
     registerExtra(mask,'hmask',shortToggle(mask,'Mask HUD'))
     registerExtra(H.modules.FastMap,'hmap',showMap)
-    -- ===== Запоминаем включено/выключено между запусками (config\HelpaState.ini) =====
-    -- Модули с собственными настройками (Ammo, Mask, PayDay и др.) в Helpa.ini не трогаем.
-    local keep={'Nebo','ChatCall','PlayerTags','CultVestHUD','PhoneFilter','QuietLogin','FastMap'}
-    local statePath=getWorkingDirectory()..'\\config\\HelpaState.ini'
-    local saved,seen,stateReady={},{},false
-    do
-        local f=io.open(statePath,'r')
-        if f then
-            for line in f:lines() do
-                local id,v=line:match('^(%w+)=([01])%s*$')
-                if id then saved[id]=tonumber(v) end
-            end
-            f:close()
-        end
-    end
-    local function stateOf(m)
-        if not m or m.failed or not m.enabled then return nil end
-        local ok,v=pcall(m.enabled)
-        if not ok then return nil end
-        return v and 1 or 0
-    end
-    local function writeState()
-        local rows={}
-        for _,id in ipairs(keep) do
-            if saved[id]~=nil then rows[#rows+1]=id..'='..saved[id] end
-        end
-        local f=io.open(statePath,'w')
-        local ok=f and f:write(table.concat(rows,'\n'),'\n')
-        local done=f and f:close()
-        if not (ok and done) then print('[Helpa] Cannot save config/HelpaState.ini') end
-    end
-    lua_thread.create(function()
-        while not sampIsLocalPlayerSpawned() do wait(500) end
-        wait(3000)
-        for _,id in ipairs(keep) do
-            local m=H.modules[id]
-            local now=stateOf(m)
-            if now~=nil and saved[id]~=nil and now~=saved[id] and m.toggle then
-                H.call(m,'restore state',m.toggle,saved[id]==1 and 'on' or 'off')
-                wait(500)
-            end
-        end
-        wait(8000) -- даём включиться дольше всех (небо)
-        for _,id in ipairs(keep) do seen[id]=stateOf(H.modules[id]) end
-        stateReady=true
-    end)
-    local stateAt=0
     print('[Helpa] Ready: /helpa | /helpa help | /helpa mask | /hbinds')
     sampAddChatMessage('[Helpa] v'..tostring(H.updateVersion() or Portable.version)..' + Binds loaded from: '..tostring(thisScript().path),0x76E1CF)
     while true do
         wait(H.open[0] and 0 or 60)
         H.updateTick()
-        if stateReady and os.clock()-stateAt>1 then
-            stateAt=os.clock()
-            local changed=false
-            for _,id in ipairs(keep) do
-                local now=stateOf(H.modules[id])
-                if now~=nil and now~=seen[id] then seen[id]=now;saved[id]=now;changed=true end
-            end
-            if changed then
-                for _,id in ipairs(keep) do
-                    if saved[id]==nil and seen[id]~=nil then saved[id]=seen[id] end
-                end
-                writeState()
-            end
-        end
         if #H.queue>0 then
             local q=H.queue
             H.queue={}

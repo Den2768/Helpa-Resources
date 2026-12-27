@@ -1,4 +1,4 @@
--- HELPA-BUILD 261
+-- HELPA-BUILD 262
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -435,9 +435,9 @@ do
         return 1
     end
 end
-H.prefs={ammo=1,vest=1,map=1,mask=1,seconds=1800,payday=1,phone=1,quiet=0,playtime=1}
+H.prefs={ammo=1,vest=1,map=1,mask=1,seconds=1800,payday=1,phone=1,quiet=0,playtime=1,az=1}
 local prefPath=getWorkingDirectory()..'\\config\\Helpa.ini'
-local prefKeys={'ammo','vest','map','mask','seconds','payday','phone','quiet','playtime'}
+local prefKeys={'ammo','vest','map','mask','seconds','payday','phone','quiet','playtime','az'}
 do
     local f=io.open(prefPath,'r')
     if f then
@@ -2768,6 +2768,202 @@ registerCmd=function() register('hplay',function()
     say(('[Helpa] Сегодня: в форме %s, без формы %s'):format(M.fmt(f),M.fmt(n)))
     say(('[Helpa] За период: в форме %s, без формы %s, всего %s'):format(M.fmt(r.f),M.fmt(r.n),M.fmt(r.f+r.n)))
 end) end
+end)
+
+-- AzCoins
+H.include('AzCoins',function(M,register)
+local enc=require 'encoding'
+local cfgPath=getWorkingDirectory()..'\\config\\AzCoins.ini'
+local dataPath=getWorkingDirectory()..'\\config\\AzCoinsData.ini'
+local oldPath=getWorkingDirectory()..'\\config\\Helpa_AZ.ini'
+local days={}      -- дата -> {вирты получено, вирты потрачено, AZ получено, AZ потрачено}
+local dirty=false
+M.logOn=true
+M.logPath=getWorkingDirectory()..'\\config\\AzCoins_log.txt'
+do
+    local f=io.open(cfgPath,'r')
+    if f then
+        for line in f:lines() do
+            local v=line:match('^log=([01])')
+            if v then M.logOn=v=='1' end
+        end
+        f:close()
+    end
+    -- данные из отдельного скрипта Helpa_AZ, если он был
+    f=io.open(dataPath,'r') or io.open(oldPath,'r')
+    if f then
+        for line in f:lines() do
+            local d,a,b,c,e=line:match('^(%d+%-%d+%-%d+) (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+)')
+            if d then days[d]={tonumber(a),tonumber(b),tonumber(c),tonumber(e)} end
+        end
+        f:close()
+    end
+end
+local function saveCfg()
+    local f=io.open(cfgPath,'w')
+    if f then f:write('log=',M.logOn and '1' or '0','\n');f:close() end
+end
+local function saveData()
+    local keys={}
+    for d in pairs(days) do keys[#keys+1]=d end
+    table.sort(keys)
+    local out={}
+    for _,d in ipairs(keys) do
+        local r=days[d]
+        out[#out+1]=('%s %d %d %d %d'):format(d,r[1],r[2],r[3],r[4])
+    end
+    local f=io.open(dataPath,'w')
+    if not f then print('[AzCoins] Cannot save AzCoinsData.ini');return end
+    f:write(table.concat(out,'\n'),#out>0 and '\n' or '')
+    f:close()
+    dirty=false
+end
+M.onExitScript=function() if dirty then saveData() end end
+function M.setLog(on)
+    M.logOn=on and true or false
+    saveCfg()
+end
+local logSize=0
+local function log(kind,text)
+    if not M.logOn or logSize>300000 then return end
+    local f=io.open(M.logPath,'a')
+    if not f then return end
+    local line=('[%s] %s: %s\n'):format(os.date('%d.%m %H:%M:%S'),kind,text)
+    logSize=logSize+#line
+    f:write(line)
+    f:close()
+end
+-- slot: 1 вирты +, 2 вирты -, 3 AZ +, 4 AZ -
+local function add(slot,n)
+    if H.prefs.az~=1 or not n or n<=0 then return end
+    local d=os.date('%Y-%m-%d')
+    local r=days[d]
+    if not r then r={0,0,0,0};days[d]=r end
+    r[slot]=r[slot]+n
+    dirty=true
+end
+-- Вирты: «установить деньги» приходит как сброс + выдача, считаем только разницу
+local bal,pendingSet
+function M.events.onResetPlayerMoney() pendingSet=true end
+function M.events.onGivePlayerMoney(money)
+    if type(money)~='number' then return end
+    if pendingSet then
+        if bal then
+            local delta=money-bal
+            if delta>0 then add(1,delta) else add(2,-delta) end
+        end
+        bal=money
+        pendingSet=false
+        return
+    end
+    bal=(bal or 0)+money
+    if money>0 then add(1,money) else add(2,-money) end
+end
+-- AZ: строки чата со словом AZ. Формулировки уточняются по логу.
+local IN={'получил','получили','начислен','зачислен','выпал','заработал','вам выдан','пополнен'}
+local OUT={'потратил','списан','снято','оплатил','купил','передал','отправил'}
+local function parseAz(text)
+    local low=text:lower()
+    local num=text:match('(%d[%d%s%.,]*)%s*[Aa][Zz]')
+    if not num then return end
+    num=tonumber((num:gsub('[%s%.,]','')))
+    if not num or num<=0 or num>100000000 then return end
+    for _,w in ipairs(IN) do if low:find(w,1,true) then return 3,num end end
+    for _,w in ipairs(OUT) do if low:find(w,1,true) then return 4,num end end
+end
+function M.events.onServerMessage(color,text)
+    local ok,err=pcall(function()
+        local clean=text:gsub('{%x%x%x%x%x%x}','')
+        local utf=enc.UTF8:encode(clean,'CP1251')
+        if utf:find('[Aa][Zz]') then
+            log('chat',utf)
+            local slot,n=parseAz(utf)
+            if slot then add(slot,n) end
+        end
+    end)
+    if not ok then print('[AzCoins] '..tostring(err)) end
+end
+-- Периоды
+local function startDate(period)
+    local t=os.time()
+    if period==0 then return os.date('%Y-%m-%d',t) end
+    if period==1 then return os.date('%Y-%m-%d',t-((tonumber(os.date('%w',t))+6)%7)*86400) end
+    if period==2 then return os.date('%Y-%m-01',t) end
+    return '0000-00-00'
+end
+function M.sum(period)
+    local from=startDate(period)
+    local s={0,0,0,0}
+    for d,r in pairs(days) do
+        if d>=from then for k=1,4 do s[k]=s[k]+r[k] end end
+    end
+    return s
+end
+-- Дни для графика: неделя с понедельника, месяц до сегодня, «всё» это последние 30 дней
+function M.rows(period)
+    local out={}
+    local t=os.date('*t')
+    local first,count
+    if period==1 then count=7;first=-((t.wday-2)%7)
+    elseif period==2 then count=t.day;first=-(t.day-1)
+    elseif period==3 then count=30;first=-29
+    else return out end
+    for i=0,count-1 do
+        local ts=os.time{year=t.year,month=t.month,day=t.day+first+i,hour=12}
+        local key=os.date('%Y-%m-%d',ts)
+        local r=days[key] or {0,0,0,0}
+        out[#out+1]={label=os.date('%d',ts),key=key,r=r}
+    end
+    return out
+end
+function M.wipe()
+    days={}
+    dirty=true
+    saveData()
+end
+function M.fmt(n)
+    local s=tostring(math.floor(math.abs(n)+.5))
+    local out=s:reverse():gsub('(%d%d%d)','%1 '):reverse():gsub('^%s+','')
+    return out
+end
+M.enabled=function() return H.prefs.az==1 end
+M.toggle=function() H.put('az',not M.enabled()) end
+local function say(s)
+    local ok,r=pcall(function() return enc.UTF8:decode(s,'CP1251') end)
+    sampAddChatMessage(ok and r or s,0x76E1CF)
+end
+function M.main()
+    repeat wait(100) until isSampAvailable()
+    register('azstat',function()
+        local a,b=M.sum(0),M.sum(1)
+        say(('[Helpa] Сегодня: вирты +%s -%s, AZ +%s -%s'):format(M.fmt(a[1]),M.fmt(a[2]),M.fmt(a[3]),M.fmt(a[4])))
+        say(('[Helpa] Неделя: вирты +%s -%s, AZ +%s -%s'):format(M.fmt(b[1]),M.fmt(b[2]),M.fmt(b[3]),M.fmt(b[4])))
+    end)
+    -- окна игры (CEF): в лог пишем только то, что похоже на AZ
+    addEventHandler('onReceivePacket',function(id,bs)
+        if id~=220 or not M.logOn then return end
+        pcall(function()
+            local offset=raknetBitStreamGetReadOffset(bs)
+            raknetBitStreamResetReadPointer(bs)
+            raknetBitStreamIgnoreBits(bs,8)
+            if raknetBitStreamReadInt8(bs)==17 then
+                raknetBitStreamIgnoreBits(bs,32)
+                local len=raknetBitStreamReadInt16(bs)
+                local e=raknetBitStreamReadInt8(bs)
+                local str=e~=0 and raknetBitStreamDecodeString(bs,len+e) or raknetBitStreamReadString(bs,len)
+                if str and str:lower():find('az',1,true) and (str:find('executeEvent',1,true) or str:find('event.',1,true)) then
+                    log('cef',str:sub(1,260))
+                end
+            end
+            raknetBitStreamSetReadOffset(bs,offset)
+        end)
+    end)
+    local last=os.clock()
+    while true do
+        wait(1000)
+        if dirty and os.clock()-last>=30 then last=os.clock();saveData() end
+    end
+end
 end)
 
 -- PhoneFilter
@@ -7753,6 +7949,9 @@ local pages={
  {id='PlayTime',title='Время в игре',
   about='Считает, сколько ты отыграл в форме и без формы. Можно выбрать часы и дни, когда время идёт в зачёт, смотреть графики по дням и часам и настроить, когда график начинается заново. Используется время компьютера. Форма определяется по скину: запомни скин, в котором ты в форме.',
   help={{'/hplay','Показать в чате время за сегодня и за период'},{'Раздел «Время в игре»','Расписание, скины формы, графики и сброс'}}},
+ {id='AzCoins',title='Вирты и AZ',
+  about='Считает, сколько виртов и AZ-коинов ты получил и потратил: за сегодня, неделю, месяц и всё время, с графиком по дням. Вирты считаются по выдаче и снятию денег, AZ по сообщениям в чате. Если AZ считаются неверно, включи лог и пришли его.',
+  help={{'/azstat','Показать в чате итоги за сегодня и за неделю'},{'Раздел «Вирты и AZ»','Периоды, график и лог поиска AZ'}}},
  {id='PhoneFilter',title='Фильтр звонков',
   about='Сбрасывает звонок и сразу закрывает телефон, если собеседник пишет одну из фраз. Встроенные и свои фразы можно изменять и удалять, а для выбранных ников (исключений) фильтр не работает. После сброса телефон скрывается полностью, а повторные звонки от этого игрока сбрасываются, пока телефон даже не успевает показаться.',
   help={{'/phonefilter','Переключить фильтр'},{'/phonedebug','Показать на экране панель отладки фильтра (для поиска проблем)'}}},
@@ -7795,6 +7994,7 @@ local X={
 }
 local PT={synced=false,back=0,confirm=false,from=ui.new.int(10),to=ui.new.int(18),hour=ui.new.int(0),days={}}
 for wd=1,7 do PT.days[wd]=ui.new.bool(true) end
+local AZP={period=0,metric=3,confirm=false}
 local function cancelEdit()
     X.editKind,X.editOld=nil,nil
     ffi.fill(X.phrase,192)
@@ -8873,6 +9073,69 @@ local function details(p,m)
         for h=0,23 do hs[h+1]={label=tostring(h),f=r.hours[h].f,n=r.hours[h].n} end
         bars(hs,3,'ph')
         text('Бирюзовый: в форме.  Оранжевый: без формы.  Наведи мышь на столбик, чтобы увидеть время.',muted,true)
+    elseif id=='AzCoins' then
+        local function seg(items,cur,pick,tag)
+            local w=math.floor((ui.GetContentRegionAvail().x-px(6)*(#items-1))/#items)
+            for i,it in ipairs(items) do
+                if i>1 then ui.SameLine(0,px(6)) end
+                local active=cur==it[1]
+                if button(it[2]..'##'..tag..tostring(it[1]),w,active) then pick(it[1]) end
+            end
+        end
+        text(m.enabled() and 'Подсчёт включён' or 'Подсчёт выключен',m.enabled() and accent or muted,true)
+        ui.Spacing();ui.Separator()
+        seg({{0,'Сегодня'},{1,'Неделя'},{2,'Месяц'},{3,'Всё время'}},AZP.period,function(v) AZP.period=v end,'azper')
+        local s=m.sum(AZP.period)
+        ui.Spacing()
+        text('ВИРТЫ',muted)
+        text('Получено:      +'..m.fmt(s[1])..' $',accent)
+        text('Потрачено:     -'..m.fmt(s[2])..' $',warn)
+        text('Итого:             '..(s[1]-s[2]<0 and '-' or '+')..m.fmt(s[1]-s[2])..' $',bright)
+        ui.Spacing();ui.Separator()
+        text('AZ-КОИНЫ',muted)
+        text('Получено:      +'..m.fmt(s[3])..' AZ',accent)
+        text('Потрачено:     -'..m.fmt(s[4])..' AZ',warn)
+        text('Итого:             '..(s[3]-s[4]<0 and '-' or '+')..m.fmt(s[3]-s[4])..' AZ',bright)
+        local rows=m.rows(AZP.period)
+        if #rows>0 then
+            ui.Spacing();ui.Separator()
+            text('ПО ДНЯМ',muted)
+            seg({{1,'Вирты'},{3,'AZ'}},AZP.metric,function(v) AZP.metric=v end,'azmet')
+            local items={}
+            for i,r in ipairs(rows) do items[i]={label=r.label,date=r.key,f=r.r[AZP.metric],n=r.r[AZP.metric+1]} end
+            local w=ui.GetContentRegionAvail().x
+            local h=px(90)
+            local top=0
+            for _,it in ipairs(items) do top=math.max(top,it.f+it.n) end
+            local p=ui.GetCursorScreenPos()
+            local dl=ui.GetWindowDrawList()
+            ui.Dummy(V(w,h+px(18)))
+            dl:AddRectFilled(p,V(p.x+w,p.y+h),0x30808080,px(4))
+            local bw=w/#items
+            local every=#items>14 and 3 or 1
+            for i,it in ipairs(items) do
+                local x=p.x+(i-1)*bw
+                local y2=p.y+h
+                if top>0 then
+                    local fh=math.floor(it.f/top*(h-px(4)))
+                    local nh=math.floor(it.n/top*(h-px(4)))
+                    if fh>0 then dl:AddRectFilled(V(x+1,y2-fh),V(x+bw-1,y2),0xFF26CCFA) end
+                    if nh>0 then dl:AddRectFilled(V(x+1,y2-fh-nh),V(x+bw-1,y2-fh),0xFF6BB3FF) end
+                end
+                if (i-1)%every==0 then dl:AddText(V(x,y2+px(2)),0xFFD1BBA9,it.label) end
+                if ui.IsMouseHoveringRect(V(x,p.y),V(x+bw,y2)) then
+                    ui.SetTooltip(('%s\nПолучено: %s\nПотрачено: %s'):format(it.date,m.fmt(it.f),m.fmt(it.n)))
+                end
+            end
+            text('Золотой: получено.  Оранжевый: потрачено.',muted,true)
+        end
+        ui.Spacing();ui.Separator()
+        if button((m.logOn and 'Лог поиска AZ: включён' or 'Лог поиска AZ: выключен')..'###azlog',-1,m.logOn) then m.setLog(not m.logOn) end
+        text('Лог: moonloader\\config\\AzCoins_log.txt. Пришли его, если AZ считаются неверно.',muted,true)
+        if AZP.confirm then
+            actions(m,'Да, стереть всё',function() m.wipe();AZP.confirm=false;note('Данные стёрты') end,
+                'Отмена',function() AZP.confirm=false end)
+        elseif button('Стереть все данные###azwipe',-1) then AZP.confirm=true end
     elseif id=='DealerBounce' then
         if Portable.audioRepair then text('Повреждены файлы музыки. Верни полную Helpa.lua из Share. Без звука можно играть уже сейчас.',warn,true) end
         local mute=m.isSilent()

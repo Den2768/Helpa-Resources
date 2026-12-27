@@ -1,4 +1,4 @@
--- HELPA-BUILD 256
+-- HELPA-BUILD 260
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -2990,11 +2990,11 @@ end)
 local install=[=[
 (function(){
 'use strict';
-const key='__azQuietCalls9';
-for(const k of ['__azQuietCalls4','__azQuietCalls5','__azQuietCalls6','__azQuietCalls7','__azQuietCalls8']){try{const old=window[k];if(old&&old.stop)old.stop();}catch(e){}}
+const key='__azQuietCalls10';
+for(const k of ['__azQuietCalls4','__azQuietCalls5','__azQuietCalls6','__azQuietCalls7','__azQuietCalls8','__azQuietCalls9']){try{const old=window[k];if(old&&old.stop)old.stop();}catch(e){}}
 if(window[key] || !document.documentElement)return;
 const blockedBook=window.__helpaCallsBook1,exempt=new Set();
-let extra=[];
+let extra=[],extraWords=[],conv=null;
 let current=null, lastNode=null, dismissed=null, held=[], holdTimer=0;
 let escSentAt=0;
 let suppressUntil=0, lastDeclineAt=0, suppressing=false, debugOn=false, panel=null, origExec=null, wrapped=null, lastEvt='';
@@ -3157,7 +3157,7 @@ function decline(c){
     hold(phone,2500);
     button.click();
     closePhone();
-  }else if(!node.isConnected && c.connected && Date.now()-c.left<30000 &&
+  }else if(!node.isConnected && c.connected && Date.now()-c.left<900000 &&
           !document.querySelector('.call-ringing') && window.cef && typeof window.cef.SendMessage==='function'){
     // The local phone may be minimized while its conversation continues.
     window.cef.SendMessage('declineCall',0);
@@ -3198,15 +3198,32 @@ function scan(){
     decline(c);
   }else if(c.number && c.name)release();
 }
+function wordsOf(raw){
+  return normalize(raw).split(' ').filter(x=>x&&x!=='\u043f\u043e\u0436\u0430\u043b\u0443\u0439\u0441\u0442\u0430'&&x!=='\u043f\u0436');
+}
+// Whole conversation with this caller: every phrase works in any of his messages,
+// across several messages in a row, and for code words that are split between lines.
 function message(sender,raw){
   scan();
   const c=current;
-  if(!c || !c.incoming || c.done || !c.connected || (c.left && Date.now()-c.left>=30000))return;
+  if(!c || !c.incoming || c.done || !c.connected || (c.left && Date.now()-c.left>=900000)){dbg('skip: no active call');return;}
   const who=nick(sender);
-  if(!who || (player(c.name) && who!==c.name))return;
+  if(!who || (player(c.name) && who!==c.name)){dbg('skip: other sender '+who);return;}
   if(exempt.has(who))return;
-  if(!matches(raw))return;
-  dbg('phrase hit from '+who+' -> block #'+c.number);
+  const ckey=c.name+'|'+c.number;
+  if(!conv||conv.key!==ckey||Date.now()-conv.at>900000)conv={key:ckey,at:0,msgs:[]};
+  conv.at=Date.now();
+  conv.msgs.push(String(raw));
+  if(conv.msgs.length>40)conv.msgs.shift();
+  let why='';
+  if(matches(raw))why='line';
+  if(!why&&conv.msgs.length>1&&matches(conv.msgs.slice(-3).join(' ')))why='lines';
+  if(!why&&extraWords.length){
+    const all=wordsOf(conv.msgs.join(' ')).join('');
+    if(extraWords.some(ws=>ws.every(w=>all.includes(w))))why='words';
+  }
+  if(!why)return;
+  dbg('phrase hit ('+why+') from '+who+' -> block #'+c.number);
   blockedBook.auto(sender,c.number);
   decline(c);
 }
@@ -3225,7 +3242,7 @@ observer.observe(document.documentElement,{childList:true,subtree:true,character
 const suppressTimer=setInterval(suppressTick,150);
 window[key]={
   message,
-  resetPhrases(){extra=[];rules=[];exempt.clear();},
+  resetPhrases(){extra=[];extraWords=[];rules=[];exempt.clear();},
   addPhrases(kind,list){
     if(kind==='e'){
       if(Array.isArray(list))for(const p of list){const k=nick(String(p));if(k)exempt.add(k);}
@@ -3235,11 +3252,15 @@ window[key]={
       const s=normalize(String(p)).replace(/ /g,'');
       if(s.length<3)continue;
       if(kind==='c'&&!extra.includes(s))extra.push(s);
+      if(kind==='c'){
+        const ws=wordsOf(String(p)).filter(x=>x.length>=3);
+        if(ws.length>=2&&ws.length<=5&&!extraWords.some(o=>o.join(' ')===ws.join(' ')))extraWords.push(ws);
+      }
       if(!rules.includes(s))rules.push(s);
     }
   },
   end(){
-    current=null;
+    current=null;conv=null;
     if(Date.now()-lastDeclineAt<40000){
       suppressUntil=Math.max(suppressUntil,Date.now()+6000);
       dbg('call ended -> keep phone closed for 6s');
@@ -3256,7 +3277,7 @@ window[key]={
 scan();
 })();
 ]=]
-local api='window.__azQuietCalls9'
+local api='window.__azQuietCalls10'
 local function localUi(code)
     local bs=raknetNewBitStream()
     local ok,err=pcall(function()
@@ -7743,6 +7764,9 @@ local pages={
  {id='ChatCall',title='Звонок по клику',
   about='Открой чат, наведи мышку на строку с ником и нажми левую кнопку: Helpa узнает номер и позвонит.',
   help={{'/hcally 10','Сдвинуть строки вниз (минус — вверх), если подсказка берёт соседнюю строку'}}},
+ {id='AutoTax',title='Автооплата налогов',
+  about='Один раз после входа в игру открывает банк в телефоне и оплачивает все налоги. При реконнекте не повторяется.',
+  help={{'/nalog','Оплатить все налоги сейчас'}}},
  {id='SkyTools',title='Модули ИИ',group='ЭФФЕКТЫ',
   help={{'/helpa ai','Проверить и загрузить пакет обработки'}}},
  {id='Nebo',title='Звёздное небо',
@@ -10428,6 +10452,8 @@ end
 local rows = 9 -- видимых строк чата (команда /hcallr N)
 local hoverMode = true -- звонок по строке чата под мышью
 local listMode = false -- запасной список ников слева (команда /hcalll)
+local perNotch = 1 -- строк за один щелчок колеса (команда /hcalls N)
+local scrolled = 0 -- насколько прокручен чат колесом мыши (в щелчках), 0 = внизу
 local rmb -- правый клик: пока открыто меню чата, подсказку и звонок отключаем
 
 local memory = require 'memory'
@@ -10451,7 +10477,9 @@ local function hovered()
     local page = rows
     local row = math.floor((y - shift - 9 * k) / (25 * k)) + 1
     if x < 40 * k or x > 1200 * k or row < 1 or row > page then return end
-    local entry = 99 - page + row
+    -- Чат прокручен вверх колесом: каждый щелчок сдвигает вид на perNotch строк
+    local entry = 99 - page + row - scrolled * perNotch
+    if entry < 0 then return end
     local text, prefix = sampGetChatString(entry)
     local line = ((prefix or '') .. ' ' .. (text or '')):gsub('{%x%x%x%x%x%x}', '')
     -- Ник: Имя_Фамилия[ID]; допускаем пробел, цифры и нижнее подчёркивание в имени.
@@ -10490,6 +10518,17 @@ end
 
 function M.events.onServerMessage(_, text) remember(text); answer(text) end
 function M.events.onShowDialog(_, _, _, _, _, text) answer(text) end
+
+addEventHandler('onWindowMessage', function(msg, wparam)
+    if msg ~= 0x020A or not on or not chatOpen() then return end
+    local x, y = getCursorPos()
+    local w, h = getScreenResolution()
+    if y > h * 0.3 or x > w * 0.66 then return end
+    local delta = bit.rshift(wparam, 16)
+    if delta >= 32768 then delta = delta - 65536 end
+    if delta > 0 then scrolled = scrolled + 1
+    elseif delta < 0 then scrolled = math.max(0, scrolled - 1) end
+end)
 
 local callFrame = ui.OnFrame(function()
     return listMode and on and not H.open[0] and chatOpen() and not isPauseMenuActive()
@@ -10531,6 +10570,11 @@ function M.main()
         if n and n >= 3 and n <= 30 then rows = math.floor(n) end
         say('Видимых строк чата: ' .. rows .. '  (меняй /hcallr N, если берётся строка выше или ниже)')
     end)
+    register('hcalls', function(arg)
+        local n = tonumber(arg)
+        if n and n >= 1 and n <= 10 then perNotch = math.floor(n) end
+        say('Строк за щелчок колеса: ' .. perNotch .. '  (если в прокрученном чате берётся не та строка, меняй /hcalls N)')
+    end)
     register('hcalll', function()
         listMode = not listMode
         say('Список ников слева: ' .. (listMode and 'включён' or 'выключен'))
@@ -10542,6 +10586,7 @@ function M.main()
     say('Звонок по клику готов: открой чат и наведи мышку на строку с ником')
     while true do
         wait(0)
+        if not chatOpen() then scrolled = 0 end
         if not chatOpen() or H.open[0] or wasKeyPressed(0x1B) then rmb = nil end
         local blocked = false
         if rmb then
@@ -10576,6 +10621,169 @@ function M.main()
 end
 end)
 
+H.include('AutoTax',function(M,register)
+-- Раз за запуск игры: телефон -> банк -> «Оплата всех налогов» -> «Оплатить»
+local u8=require('encoding').UTF8
+local function cp(s) return u8:decode(s,'CP1251') end
+local ffi=require 'ffi'
+pcall(ffi.cdef,'unsigned long __stdcall GetCurrentProcessId(void);')
+local path=getWorkingDirectory()..'\\config\\HelpaTax.txt'
+local cfg={on='1',app='24',pid='0'} -- app: номер приложения банка в телефоне
+local job -- {step,till}
+local tapped,tappedAt
+local function save()
+    createDirectory(getWorkingDirectory()..'\\config')
+    local f=io.open(path,'wb')
+    if not f then return end
+    for k,v in pairs(cfg) do f:write(k..'='..v..'\n') end
+    f:close()
+end
+do
+    local f=io.open(path,'rb')
+    if f then
+        for line in f:lines() do
+            local k,v=line:match('^(%a+)=(%d+)')
+            if k and cfg[k] then cfg[k]=v end
+        end
+        f:close()
+    end
+end
+local function say(text)
+    print('[AutoTax] '..text) -- только в лог, в чат ничего не пишем
+end
+function M.enabled() return cfg.on=='1' end
+function M.toggle() cfg.on=cfg.on=='1' and '0' or '1';save() end
+
+local function sendCef(text)
+    local bs=raknetNewBitStream()
+    raknetBitStreamWriteInt8(bs,220)
+    raknetBitStreamWriteInt8(bs,18)
+    raknetBitStreamWriteInt16(bs,#text)
+    raknetBitStreamWriteString(bs,text)
+    raknetBitStreamWriteInt32(bs,0)
+    raknetSendBitStream(bs)
+    raknetDeleteBitStream(bs)
+end
+
+local function closePhone(current)
+    if current.phone then current.phone=false;sampSendChat('/phone') end
+end
+
+local function pay()
+    if job then return end
+    job={step='list',till=os.clock()+8}
+    print('[AutoTax] start, bank app '..cfg.app)
+    local current=job
+    lua_thread.create(function()
+        -- сначала пробуем открыть банк без телефона
+        sendCef('launchedApp|'..cfg.app)
+        local limit=os.clock()+0.8
+        while job==current and current.step=='list' and os.clock()<limit do wait(0) end
+        if job==current and current.step=='list' then
+            current.phone=true
+            sampSendChat('/phone')
+            wait(300)
+            if job==current and current.step=='list' then sendCef('launchedApp|'..cfg.app) end
+        end
+        while job==current and os.clock()<current.till do wait(50) end
+        if job==current then
+            job=nil
+            say('bank did not open; open it once by hand, then /nalog')
+            closePhone(current)
+        end
+    end)
+end
+
+local function finish(text)
+    local current=job
+    job=nil
+    say(text)
+    if current then lua_thread.create(function() wait(0);closePhone(current) end) end
+end
+
+function M.events.onShowDialog(id,style,title,button1,button2,text)
+    local plain=text:gsub('{%x%x%x%x%x%x}','')
+    local head=title:gsub('{%x%x%x%x%x%x}','')
+    local confirm=plain:find(cp('вышеперечисленные налоги'),1,true)~=nil
+    local index,row=nil,0
+    if not confirm and (style==2 or style==4 or style==5) then
+        for line in (plain..'\n'):gmatch('([^\n]*)\n') do
+            if line:find(cp('всех налогов'),1,true) then index=row - (style==5 and 1 or 0);break end
+            row=row+1
+        end
+    end
+    -- банк открыт вручную: запоминаем номер приложения
+    if index and tapped and os.clock()-tappedAt<6 and cfg.app~=tapped then
+        cfg.app=tapped;save();print('[AutoTax] bank app = '..tapped)
+    end
+    if not job then return end
+    print('[AutoTax] dialog '..id..' '..u8:encode(head,'CP1251'))
+    if plain:find(cp('нет налогов, которые'),1,true) then
+        lua_thread.create(function() wait(0);sampSendDialogResponse(id,0,0,'');finish('nothing to pay') end)
+        return false
+    end
+    if job.step=='list' and index then
+        job.step,job.till='confirm',os.clock()+8
+        lua_thread.create(function() wait(0);sampSendDialogResponse(id,1,index,'') end)
+        return false
+    end
+    if job.step=='confirm' and confirm then
+        for line in plain:gmatch('[^\n]+') do
+            if line:find(cp('Сумму оплаты налогов'),1,true) then print('[AutoTax] '..u8:encode(line,'CP1251')) end
+        end
+        job.step='done'
+        lua_thread.create(function()
+            wait(0)
+            sampSendDialogResponse(id,1,0,'')
+            finish('payment sent')
+        end)
+        return false
+    end
+end
+
+function M.main()
+    while not isSampAvailable() do wait(100) end
+    addEventHandler('onSendPacket',function(id,bs)
+        if id~=220 then return end
+        local size=raknetBitStreamGetNumberOfBytesUsed(bs)
+        if size>100 then return end
+        local offset=raknetBitStreamGetReadOffset(bs)
+        raknetBitStreamResetReadPointer(bs)
+        local bytes={}
+        for i=1,size do bytes[i]=string.char(raknetBitStreamReadInt8(bs)%256) end
+        raknetBitStreamSetReadOffset(bs,offset)
+        local app=table.concat(bytes):match('launchedApp|(%d+)')
+        if app then tapped,tappedAt=app,os.clock() end
+    end)
+    register('nalog',function() pay() end)
+    register('hnalog',function() pay() end) -- in case /nalog is taken by another script
+    print('[AutoTax] ready: /nalog')
+    -- пока идёт оплата, не даём интерфейсу показать телефон
+    addEventHandler('onReceivePacket',function(id,bs)
+        if id~=220 or not job then return end
+        local size=raknetBitStreamGetNumberOfBytesUsed(bs)
+        if size>2000 then return end
+        local offset=raknetBitStreamGetReadOffset(bs)
+        raknetBitStreamResetReadPointer(bs)
+        local bytes={}
+        for i=1,size do bytes[i]=string.char(raknetBitStreamReadInt8(bs)%256) end
+        raknetBitStreamSetReadOffset(bs,offset)
+        local data=table.concat(bytes)
+        if data:find('setActiveView',1,true) and data:find('Phone',1,true) then return false end
+    end)
+    -- номер процесса не меняется при реконнекте и перезагрузке скриптов
+    local pid=tostring(tonumber(ffi.C.GetCurrentProcessId()))
+    if cfg.pid==pid then return end
+    while not sampIsLocalPlayerSpawned() do wait(500) end
+    wait(1000)
+    while sampIsDialogActive() do wait(200) end
+    if cfg.on=='1' and cfg.pid~=pid then
+        cfg.pid=pid;save()
+        pay()
+    end
+end
+end)
+
 function main()
     repeat wait(100) until isSampAvailable()
     for name,list in pairs(H.listeners) do sampEvents[name]=listener(name,list) end
@@ -10595,11 +10803,72 @@ function main()
     registerExtra(H.modules.PayDayReminder,'hpay',shortToggle(H.modules.PayDayReminder,'PayDay'))
     registerExtra(mask,'hmask',shortToggle(mask,'Mask HUD'))
     registerExtra(H.modules.FastMap,'hmap',showMap)
+    -- ===== Запоминаем включено/выключено между запусками (config\HelpaState.ini) =====
+    -- Модули с собственными настройками (Ammo, Mask, PayDay и др.) в Helpa.ini не трогаем.
+    local keep={'Nebo','ChatCall','PlayerTags','CultVestHUD','PhoneFilter','QuietLogin','FastMap'}
+    local statePath=getWorkingDirectory()..'\\config\\HelpaState.ini'
+    local saved,seen,stateReady={},{},false
+    do
+        local f=io.open(statePath,'r')
+        if f then
+            for line in f:lines() do
+                local id,v=line:match('^(%w+)=([01])%s*$')
+                if id then saved[id]=tonumber(v) end
+            end
+            f:close()
+        end
+    end
+    local function stateOf(m)
+        if not m or m.failed or not m.enabled then return nil end
+        local ok,v=pcall(m.enabled)
+        if not ok then return nil end
+        return v and 1 or 0
+    end
+    local function writeState()
+        local rows={}
+        for _,id in ipairs(keep) do
+            if saved[id]~=nil then rows[#rows+1]=id..'='..saved[id] end
+        end
+        local f=io.open(statePath,'w')
+        local ok=f and f:write(table.concat(rows,'\n'),'\n')
+        local done=f and f:close()
+        if not (ok and done) then print('[Helpa] Cannot save config/HelpaState.ini') end
+    end
+    lua_thread.create(function()
+        while not sampIsLocalPlayerSpawned() do wait(500) end
+        wait(3000)
+        for _,id in ipairs(keep) do
+            local m=H.modules[id]
+            local now=stateOf(m)
+            if now~=nil and saved[id]~=nil and now~=saved[id] and m.toggle then
+                H.call(m,'restore state',m.toggle,saved[id]==1 and 'on' or 'off')
+                wait(500)
+            end
+        end
+        wait(8000) -- даём включиться дольше всех (небо)
+        for _,id in ipairs(keep) do seen[id]=stateOf(H.modules[id]) end
+        stateReady=true
+    end)
+    local stateAt=0
     print('[Helpa] Ready: /helpa | /helpa help | /helpa mask | /hbinds')
     sampAddChatMessage('[Helpa] v'..tostring(H.updateVersion() or Portable.version)..' + Binds loaded from: '..tostring(thisScript().path),0x76E1CF)
     while true do
         wait(H.open[0] and 0 or 60)
         H.updateTick()
+        if stateReady and os.clock()-stateAt>1 then
+            stateAt=os.clock()
+            local changed=false
+            for _,id in ipairs(keep) do
+                local now=stateOf(H.modules[id])
+                if now~=nil and now~=seen[id] then seen[id]=now;saved[id]=now;changed=true end
+            end
+            if changed then
+                for _,id in ipairs(keep) do
+                    if saved[id]==nil and seen[id]~=nil then saved[id]=seen[id] end
+                end
+                writeState()
+            end
+        end
         if #H.queue>0 then
             local q=H.queue
             H.queue={}

@@ -1,4 +1,4 @@
--- HELPA-BUILD 262
+-- HELPA-BUILD 265
 script_name('Helpa')
 local buildNumber=(function()
     local f=io.open(thisScript().path,'rb')
@@ -297,11 +297,78 @@ end
 
 -- All ten Lua modules and the command editor are embedded. Resources keep their original names.
 local H={modules={}, ordered={}, listeners={}, commands={}, queue={}}
+-- Helpa 265. Keep the MoonLoader owners of native callbacks alive.
+-- Only start native threads from main. A handler can enqueue a plain Lua function
+-- even when the MoonLoader thread that invoked it is about to disappear.
+do
+    local path=getWorkingDirectory()..'\\config\\HelpaStability.log'
+    local function writeMarker(event)
+        local f=io.open(path,'ab')
+        if not f then return end
+        local n=f:seek('end')
+        if n and n>131072 then
+            f:close()
+            f=io.open(path,'wb')
+            if not f then return end
+        end
+        f:write(os.date('%Y-%m-%d %H:%M:%S '),event,'\r\n')
+        f:close()
+    end
+    function H.mark(event)
+        pcall(writeMarker,event)
+    end
+    H.mark('boot 265')
+    print('[Helpa] 265 | config/HelpaStability.log')
+
+    -- The waiting request and its dialog replies must never block each other.
+    local lanes={tax={},dialog={},call={},update={},restore={}}
+    function H.defer(lane,fn)
+        if H.closed then return end
+        local q=lanes[lane]
+        q[#q+1]=fn
+    end
+    local function worker(name,q)
+        while not H.closed do
+            if #q>0 then
+                local fn=table.remove(q,1)
+                H.mark(name..' start')
+                local ok,err=pcall(fn)
+                if not ok then print('[Helpa] '..name..' task: '..tostring(err)) end
+                H.mark(name..(ok and ' done' or ' failed'))
+            end
+            wait(name=='dialog' and 0 or 25)
+        end
+    end
+    local function start(name,q)
+        q.owner=lua_thread.create(function() worker(name,q) end)
+    end
+    function H.startWorkers()
+        for name,q in pairs(lanes) do
+            if not q.owner then start(name,q) end
+        end
+        H.mark('workers ready')
+    end
+end
+
 local ui=require 'mimgui'
 local sampEvents=require 'samp.events'
 local V,C=ui.ImVec2,ui.ImVec4
 H.open=ui.new.bool(false)
 -- Единый стиль Arizona для всех окон Helpa. Цвета считаются от выбранного акцента
+-- Аварийные выключатели: слова dance, call, tax, cef в файле config\HelpaOff.txt отключают
+-- совместный танец, звонок по строке чата, автооплату налогов и чтение окон игры в AzCoins.
+H.off={}
+do
+    local f=io.open(getWorkingDirectory()..'\\config\\HelpaOff.txt','r')
+    if f then
+        for w in f:read('*a'):gmatch('%a+') do H.off[w:lower()]=true end
+        f:close()
+        local list={}
+        for k in pairs(H.off) do list[#list+1]=k end
+        table.sort(list)
+        print('[Helpa] HelpaOff.txt: '..table.concat(list,', '))
+    end
+end
 H.theme={}
 H.skin={az=function() return false end}
 do
@@ -527,6 +594,7 @@ end
 local function cleanup()
     if H.closed then return end
     H.closed=true
+    H.mark('unload')
     for _,m in ipairs(H.ordered) do
         if m.onExitScript then H.call(m,'exit',m.onExitScript)
         elseif m.onScriptTerminate then H.call(m,'terminate',m.onScriptTerminate,thisScript()) end
@@ -2859,26 +2927,103 @@ function M.events.onGivePlayerMoney(money)
     bal=(bal or 0)+money
     if money>0 then add(1,money) else add(2,-money) end
 end
--- AZ: строки чата со словом AZ. Формулировки уточняются по логу.
-local IN={'получил','получили','начислен','зачислен','выпал','заработал','вам выдан','пополнен'}
-local OUT={'потратил','списан','снято','оплатил','купил','передал','отправил'}
+-- AZ: строки чата со словом AZ и события окон игры (донат).
+local IN={'получил','получили','получено','начислен','зачислен','выпал','заработал','вам выдан','пополнен','возврат','вернул','награда'}
+local OUT={'потратил','потрачено','списан','списано','снято','вычтен','оплатил','заплатил','оплата','купил','куплен','покупка','покупк','приобрел','приобрёл','приобретен','обменял','обмен','передал','отправил','использовал'}
+-- нижний регистр и для русских букв (string.lower их не трогает)
+local function ulow(t)
+    t=t:lower()
+    t=t:gsub('\208([\144-\159])',function(c) return '\208'..string.char(c:byte()+32) end)
+    t=t:gsub('\208([\160-\175])',function(c) return '\209'..string.char(c:byte()-32) end)
+    t=t:gsub('\208\129','\209\145')
+    return t
+end
+local function firstAt(low,list)
+    local best
+    for _,w in ipairs(list) do
+        local p=low:find(w,1,true)
+        if p and (not best or p<best) then best=p end
+    end
+    return best
+end
 local function parseAz(text)
-    local low=text:lower()
-    local num=text:match('(%d[%d%s%.,]*)%s*[Aa][Zz]')
+    local sign,num=text:match('([%+%-]?)%s*(%d[%d%s%.,]*)%s*[Aa][Zz]')
     if not num then return end
     num=tonumber((num:gsub('[%s%.,]','')))
     if not num or num<=0 or num>100000000 then return end
-    for _,w in ipairs(IN) do if low:find(w,1,true) then return 3,num end end
-    for _,w in ipairs(OUT) do if low:find(w,1,true) then return 4,num end end
+    if sign=='+' then return 3,num end
+    if sign=='-' then return 4,num end
+    local low=ulow(text)
+    local pin,pout=firstAt(low,IN),firstAt(low,OUT)
+    if pin and (not pout or pin<pout) then return 3,num end
+    if pout then return 4,num end
 end
+M.parseAz=parseAz
+-- Донат-окно присылает баланс событиями CEF: уменьшение баланса = трата.
+-- Одну и ту же трату из чата и из окна второй раз не считаем.
+local recentOut,lastBal,lastCef={}
+local function spend(n)
+    local now=os.clock()
+    if recentOut[n] and now-recentOut[n]<6 then return false end
+    recentOut[n]=now
+    for k,t in pairs(recentOut) do if now-t>30 then recentOut[k]=nil end end
+    return true
+end
+local function cefEvent(str)
+    local low=ulow(str)
+    if low:find('перев',1,true) then log('cef-bank',str:sub(1,260)) end
+    if not (low:find('az',1,true) or low:find('donate',1,true)) then return end
+    if not (str:find('executeEvent',1,true) or str:find('event.',1,true)) then return end
+    if str==lastCef then return end
+    lastCef=str
+    log('cef',str:sub(1,260))
+    local bal=low:match('"az_?coins?"%s*:%s*(%d+)') or low:match('"balance_?az"%s*:%s*(%d+)')
+    bal=tonumber(bal)
+    if not bal then return end
+    if lastBal and bal<lastBal and lastBal-bal<=10000000 then
+        local n=lastBal-bal
+        if spend(n) then add(4,n);log('balance','-'..n) end
+    end
+    lastBal=bal
+end
+-- Переводы через банк идут мимо налички, поэтому их считаем по строке в чате:
+-- «Вы перевели $167.393 игроку Nick(66) на счет» (трата) и такая же строка про приход.
+local TRANSFER={'перевел','перевёл','перевели','перечисл','отправил','поступил','зачислен'}
+local lastBank,lastBankAt
+local function parseTransfer(utf)
+    utf=utf:gsub(':[Cc][Aa][Ss][Hh]:','$'):gsub('(%d) (%d%d%d)%f[%D]','%1.%2')
+    local num=utf:match('%$%s*(%d[%d%.,]*)')
+    if not num then return end
+    num=tonumber((num:gsub('[%.,]','')))
+    if not num or num<=0 or num>100000000000 then return end
+    local low=ulow(utf)
+    if not (low:find('счет',1,true) or low:find('счёт',1,true) or low:find('перевод',1,true) or low:find('банк',1,true)) then return end
+    if low:find('говорит',1,true) then return end -- обычный чат игрока
+    if not firstAt(low,TRANSFER) then return end
+    if low:find('вы перевели',1,true) or low:find('вы перечислили',1,true) or low:find('вы отправили',1,true) then return 2,num end
+    if low:find('вам',1,true) or low:find('ваш',1,true) then return 1,num end
+end
+M.parseTransfer=parseTransfer
 function M.events.onServerMessage(color,text)
     local ok,err=pcall(function()
         local clean=text:gsub('{%x%x%x%x%x%x}','')
         local utf=enc.UTF8:encode(clean,'CP1251')
+        local lowAll=ulow(utf)
+        -- всё банковское пишем в лог, даже если сумму распознать не удалось
+        if lowAll:find('перев',1,true) or lowAll:find('перечисл',1,true) or lowAll:find('на счет',1,true) or lowAll:find('на счёт',1,true) then log('bank?',utf) end
+        if utf:find('$',1,true) or utf:find(':CASH:',1,true) then
+            local slot,n=parseTransfer(utf)
+            if slot and not (lastBank==utf and os.clock()-lastBankAt<2) then
+                lastBank,lastBankAt=utf,os.clock()
+                add(slot,n)
+                log('bank',(slot==1 and '+' or '-')..n)
+            end
+        end
         if utf:find('[Aa][Zz]') then
             log('chat',utf)
             local slot,n=parseAz(utf)
-            if slot then add(slot,n) end
+            if slot==4 then if spend(n) then add(4,n) end
+            elseif slot then add(slot,n) end
         end
     end)
     if not ok then print('[AzCoins] '..tostring(err)) end
@@ -2939,25 +3084,25 @@ function M.main()
         say(('[Helpa] Сегодня: вирты +%s -%s, AZ +%s -%s'):format(M.fmt(a[1]),M.fmt(a[2]),M.fmt(a[3]),M.fmt(a[4])))
         say(('[Helpa] Неделя: вирты +%s -%s, AZ +%s -%s'):format(M.fmt(b[1]),M.fmt(b[2]),M.fmt(b[3]),M.fmt(b[4])))
     end)
-    -- окна игры (CEF): в лог пишем только то, что похоже на AZ
-    addEventHandler('onReceivePacket',function(id,bs)
-        if id~=220 or not M.logOn then return end
-        pcall(function()
-            local offset=raknetBitStreamGetReadOffset(bs)
-            raknetBitStreamResetReadPointer(bs)
-            raknetBitStreamIgnoreBits(bs,8)
-            if raknetBitStreamReadInt8(bs)==17 then
-                raknetBitStreamIgnoreBits(bs,32)
-                local len=raknetBitStreamReadInt16(bs)
-                local e=raknetBitStreamReadInt8(bs)
-                local str=e~=0 and raknetBitStreamDecodeString(bs,len+e) or raknetBitStreamReadString(bs,len)
-                if str and str:lower():find('az',1,true) and (str:find('executeEvent',1,true) or str:find('event.',1,true)) then
-                    log('cef',str:sub(1,260))
+    -- окна игры (CEF): читаем события про AZ и донат (выключатель: cef в config\HelpaOff.txt)
+    if not H.off.cef then
+        addEventHandler('onReceivePacket',function(id,bs)
+            if id~=220 then return end
+            pcall(function()
+                local offset=raknetBitStreamGetReadOffset(bs)
+                raknetBitStreamResetReadPointer(bs)
+                raknetBitStreamIgnoreBits(bs,8)
+                if raknetBitStreamReadInt8(bs)==17 then
+                    raknetBitStreamIgnoreBits(bs,32)
+                    local len=raknetBitStreamReadInt16(bs)
+                    local e=raknetBitStreamReadInt8(bs)
+                    local str=e~=0 and raknetBitStreamDecodeString(bs,len+e) or raknetBitStreamReadString(bs,len)
+                    if str then cefEvent(str) end
                 end
-            end
-            raknetBitStreamSetReadOffset(bs,offset)
+                raknetBitStreamSetReadOffset(bs,offset)
+            end)
         end)
-    end)
+    end
     local last=os.clock()
     while true do
         wait(1000)
@@ -7878,6 +8023,7 @@ local function command(arg)
 end
 function M.main()
     repeat wait(200) until isSampAvailable()
+    if H.off.dance then print('[DanceSync] off (HelpaOff.txt)');return end
     sampRegisterChatCommand('hdance',command)
     sampRegisterChatCommand('hyes',function() answer(true) end)
     sampRegisterChatCommand('hno',function() answer(false) end)
@@ -8038,6 +8184,7 @@ local function ask(m,cmd,arg,close)
     end,close)
 end
 local function openMenu(arg)
+    H.mark('menu command')
     arg=(arg or ''):lower():match('^%s*(.-)%s*$')
     if H.open[0] and arg=='' then H.open[0]=false;return end
     H.closePanels()
@@ -8049,6 +8196,7 @@ local function openMenu(arg)
         for i,p in ipairs(pages) do if p.id=='HelpaBinds' then selectPage(i);break end end
     else syncTime() end
     H.open[0]=true
+    H.mark('menu requested')
 end
 local function showMap()
     local m=H.modules.FastMap
@@ -10577,7 +10725,7 @@ local function apply()
     if not reloaded then chat('Нажми Ctrl+R, чтобы применить обновление.') end
 end
 
-function H.checkUpdates() lua_thread.create(function() check(true) end) end
+function H.checkUpdates() H.defer('update',function() check(true) end) end
 function H.updateLabel() return S.status end
 function H.updateVersion()
     local ok,v=pcall(Core.headerVersion,thisScript().path)
@@ -10590,7 +10738,7 @@ function H.updateTick()
     if not S.nextAuto then S.nextAuto=now+20 end
     if now<S.nextAuto or not sampIsLocalPlayerSpawned() then return end
     S.nextAuto=now+3*3600
-    lua_thread.create(function() check(false) end)
+    H.defer('update',function() check(false) end)
 end
 
 -- Режим автора: /hbuild работает, только если есть папка moonloader\config\HelpaDev
@@ -10627,7 +10775,7 @@ end,function()
         ui.Spacing()
         if ui.Button('Обновить',V(180,32)) then
             S.show=false
-            lua_thread.create(apply)
+            H.defer('update',apply)
         end
         ui.SameLine()
         if ui.Button('Позже',V(180,32)) then S.show=false end
@@ -10641,9 +10789,18 @@ end)()
 
 
 local panel=ui.OnFrame(function()
+    if not H.open[0] then
+        if H.menuPage then H.mark('menu closed');H.menuPage=nil end
+        return false
+    end
     return H.open[0] and isSampAvailable() and not isPauseMenuActive() and not isGamePaused()
         and not sampIsDialogActive() and not sampIsChatInputActive() and not sampIsScoreboardOpen()
-end,renderPanel)
+end,function()
+    local first=H.menuPage~=page
+    if first then H.mark('menu draw '..tostring(page)) end
+    renderPanel()
+    if first then H.menuPage=page;H.mark('menu drawn '..tostring(page)) end
+end)
 panel.HideCursor=false
 panel.LockPlayer=true
 addEventHandler('onWindowMessage',function(msg,key)
@@ -10677,6 +10834,8 @@ local function launch(m)
             if m.menu then m.menu[0]=false end
             if m.onExitScript then H.call(m,'reset',m.onExitScript) end
         end
+        H.mark('module idle '..m.id)
+        while not H.closed do wait(1000) end
     end)
     if m.id=='PayDayReminder' then thread.work_in_pause=true end
     m.thread=thread
@@ -10721,7 +10880,7 @@ local rmb -- правый клик: пока открыто меню чата, �
 
 local memory = require 'memory'
 local shift = 0 -- поправка по высоте, меняется командой /hcally
-local on = true
+local on = not H.off.call
 local debugMode = false
 function M.enabled() return on end
 function M.toggle() on = not on end
@@ -10772,7 +10931,7 @@ local function answer(text)
     if not number then return end
     local nick = pending.nick
     pending = nil
-    lua_thread.create(function()
+    H.defer('call',function()
         wait(400)
         say('Звоню ' .. nick .. ' (' .. number .. ')')
         sampSendChat('/call ' .. number)
@@ -10937,7 +11096,8 @@ local function pay()
     job={step='list',till=os.clock()+8}
     print('[AutoTax] start, bank app '..cfg.app)
     local current=job
-    lua_thread.create(function()
+    H.defer('tax',function()
+        if job~=current then return end
         -- сначала пробуем открыть банк без телефона
         sendCef('launchedApp|'..cfg.app)
         local limit=os.clock()+0.8
@@ -10961,7 +11121,7 @@ local function finish(text)
     local current=job
     job=nil
     say(text)
-    if current then lua_thread.create(function() wait(0);closePhone(current) end) end
+    if current then H.defer('dialog',function() if not job then closePhone(current) end end) end
 end
 
 function M.events.onShowDialog(id,style,title,button1,button2,text)
@@ -10980,14 +11140,15 @@ function M.events.onShowDialog(id,style,title,button1,button2,text)
         cfg.app=tapped;save();print('[AutoTax] bank app = '..tapped)
     end
     if not job then return end
+    local request=job
     print('[AutoTax] dialog '..id..' '..u8:encode(head,'CP1251'))
     if plain:find(cp('нет налогов, которые'),1,true) then
-        lua_thread.create(function() wait(0);sampSendDialogResponse(id,0,0,'');finish('nothing to pay') end)
+        H.defer('dialog',function() if job~=request then return end;sampSendDialogResponse(id,0,0,'');finish('nothing to pay') end)
         return false
     end
     if job.step=='list' and index then
         job.step,job.till='confirm',os.clock()+8
-        lua_thread.create(function() wait(0);sampSendDialogResponse(id,1,index,'') end)
+        H.defer('dialog',function() if job~=request then return end;sampSendDialogResponse(id,1,index,'') end)
         return false
     end
     if job.step=='confirm' and confirm then
@@ -10995,8 +11156,8 @@ function M.events.onShowDialog(id,style,title,button1,button2,text)
             if line:find(cp('Сумму оплаты налогов'),1,true) then print('[AutoTax] '..u8:encode(line,'CP1251')) end
         end
         job.step='done'
-        lua_thread.create(function()
-            wait(0)
+        H.defer('dialog',function()
+            if job~=request then return end
             sampSendDialogResponse(id,1,0,'')
             finish('payment sent')
         end)
@@ -11006,6 +11167,7 @@ end
 
 function M.main()
     while not isSampAvailable() do wait(100) end
+    if H.off.tax then print('[AutoTax] off (HelpaOff.txt)');return end
     addEventHandler('onSendPacket',function(id,bs)
         if id~=220 then return end
         local size=raknetBitStreamGetNumberOfBytesUsed(bs)
@@ -11048,7 +11210,9 @@ end
 end)
 
 function main()
+    H.mark('main')
     repeat wait(100) until isSampAvailable()
+    H.startWorkers()
     for name,list in pairs(H.listeners) do sampEvents[name]=listener(name,list) end
     for _,m in ipairs(H.ordered) do launch(m) end
     registerExtra(root,'helpa',openMenu)
@@ -11097,7 +11261,7 @@ function main()
         local done=f and f:close()
         if not (ok and done) then print('[Helpa] Cannot save config/HelpaState.ini') end
     end
-    lua_thread.create(function()
+    H.defer('restore',function()
         while not sampIsLocalPlayerSpawned() do wait(500) end
         wait(3000)
         for _,id in ipairs(keep) do
@@ -11113,6 +11277,7 @@ function main()
         stateReady=true
     end)
     local stateAt=0
+    H.mark('commands ready')
     print('[Helpa] Ready: /helpa | /helpa help | /helpa mask | /hbinds')
     sampAddChatMessage('[Helpa] v'..tostring(H.updateVersion() or Portable.version)..' + Binds loaded from: '..tostring(thisScript().path),0x76E1CF)
     while true do
